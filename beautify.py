@@ -1,4 +1,4 @@
-"""截图美化：同一套几何与 Qt 绘制用于小预览和原分辨率导出。"""
+"""截图美化：同一套几何与 Qt 绘制用于小预览和原分辨率导出（R317 升级：精选浅/暗双大师壁纸 + 曜石暗房）。"""
 import math
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, Signal
@@ -6,29 +6,66 @@ from PySide6.QtGui import QBrush, QColor, QFont, QImage, QLinearGradient, QPaint
 from PySide6.QtWidgets import (QButtonGroup, QColorDialog, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget)
 import common as C
+import glass_ui as G
 from polished_controls import SurfaceButton, SurfaceCheckBox
 
+# R317：精选 6 项背景（浅色大师壁纸 + 暗色大师壁纸 + 纯白 + 深炭 + 透明 + 自定义）
 PRESETS = {
+    'light_wall': ('浅色壁纸', 'wp_light.jpg', '#edf2ff'),
+    'dark_wall': ('暗色壁纸', 'wp_dark.jpg', '#141722'),
+    'white': ('纯白', '#ffffff', '#ffffff'),
+    'dark': ('深炭', '#1e212b', '#13151c'),
+    'transparent': ('透明', None, None),
+    'custom': ('自定义', None, None),
+}
+# 兼容旧历史记录中已保存的背景键，避免旧截图历史重开失效
+_LEGACY_PRESETS = {
     'mist': ('雾蓝', '#edf2ff', '#c6d6f5'),
     'violet': ('暮紫', '#e7e0f7', '#b9c5e9'),
     'sage': ('青岚', '#e6f0eb', '#accfc7'),
     'sand': ('暖砂', '#fff3e0', '#eac7b1'),
-    'white': ('纯白', '#ffffff', '#ffffff'),
     'gray': ('浅灰', '#eceff3', '#eceff3'),
-    'dark': ('深色', '#242a35', '#111722'),
-    'transparent': ('透明', None, None),
-    'custom': ('自定义', None, None),
 }
-DEFAULT = dict(enabled=False, background='mist', color='#dce5f7', padding=64, radius=20, shadow=35, ratio='auto')
+DEFAULT = dict(enabled=False, background='light_wall', color='#dce5f7', padding=64, radius=20, shadow=38, ratio='auto')
 RATIOS = [('自动', 'auto'), ('1 : 1', '1:1'), ('4 : 3', '4:3'), ('16 : 9', '16:9'), ('3 : 4', '3:4'), ('9 : 16', '9:16')]
 MAX_OUTPUT_PIXELS = 80_000_000
+
+_WP_THUMB_CACHE = {}
+
+
+def _wallpaper_pixmap(filename):
+    if not filename or not str(filename).endswith(('.jpg', '.png', '.jpeg')):
+        return QPixmap()
+    return G.load_asset_pixmap(filename)
+
+
+def _wallpaper_thumb(filename):
+    if filename in _WP_THUMB_CACHE:
+        return _WP_THUMB_CACHE[filename]
+    pm = _wallpaper_pixmap(filename)
+    thumb = pm.scaled(160, 100, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation) if not pm.isNull() else QPixmap()
+    _WP_THUMB_CACHE[filename] = thumb
+    return thumb
+
+
+def _draw_cover_pixmap(painter, rect, pm):
+    wr = pm.width() / max(1, pm.height())
+    cr = rect.width() / max(1, rect.height())
+    if wr > cr:
+        sw = pm.height() * cr
+        src = QRectF((pm.width() - sw) / 2, 0, sw, pm.height())
+    else:
+        sh = pm.width() / cr
+        src = QRectF(0, (pm.height() - sh) / 2, pm.width(), sh)
+    painter.drawPixmap(rect, pm, src)
 
 
 def normalize(value=None):
     value = value if isinstance(value, dict) else {}
     result = {**DEFAULT, **{k: v for k, v in value.items() if k in DEFAULT}}
     result['enabled'] = bool(result['enabled'])
-    if not isinstance(result['background'], str) or result['background'] not in PRESETS:
+    bg = result['background']
+    if not isinstance(bg, str) or (bg not in PRESETS and bg not in _LEGACY_PRESETS):
         result['background'] = DEFAULT['background']
     if not isinstance(result['ratio'], str) or result['ratio'] not in {item[1] for item in RATIOS}:
         result['ratio'] = 'auto'
@@ -72,23 +109,28 @@ def paint(painter, image, settings, original_size=None):
                 painter.drawImage(rect, image)
         return
     key = settings['background']
+    canvas_rect = QRectF(0, 0, size.width(), size.height())
     if key != 'transparent':
-        _, first, second = PRESETS[key]
-        first = first or settings['color']
-        second = second or first
-        gradient = QLinearGradient(0, 0, size.width(), size.height())
-        gradient.setColorAt(0, QColor(first))
-        gradient.setColorAt(1, QColor(second))
-        painter.fillRect(QRectF(0, 0, size.width(), size.height()), gradient)
+        spec = PRESETS.get(key) or _LEGACY_PRESETS.get(key) or PRESETS[DEFAULT['background']]
+        _, first, second = spec
+        wp = _wallpaper_pixmap(first)
+        if not wp.isNull():
+            _draw_cover_pixmap(painter, canvas_rect, wp)
+        else:
+            c1 = first if (isinstance(first, str) and first.startswith('#')) else (second or settings['color'])
+            c2 = second if (isinstance(second, str) and second.startswith('#')) else c1
+            gradient = QLinearGradient(0, 0, size.width(), size.height())
+            gradient.setColorAt(0, QColor(c1))
+            gradient.setColorAt(1, QColor(c2))
+            painter.fillRect(canvas_rect, gradient)
     radius = min(settings['radius'], rect.width() / 2, rect.height() / 2)
     if settings['shadow']:
-        # Soft concentric edge strokes avoid a full-resolution blurred bitmap.
         blur = 30.0
         painter.setBrush(Qt.NoBrush)
         for index in range(18, 0, -1):
             spread = blur * index / 18
             alpha = round(settings['shadow'] * .35 * math.exp(-3 * (index / 18) ** 2))
-            painter.setPen(QPen(QColor(0, 0, 0, max(1, alpha)), blur / 18 * 2))
+            painter.setPen(QPen(QColor(8, 12, 24, max(1, alpha)), blur / 18 * 2))
             shadow = rect.translated(0, 7).adjusted(-spread, -spread, spread, spread)
             painter.drawRoundedRect(shadow, radius + spread, radius + spread)
     clip = QPainterPath()
@@ -103,7 +145,7 @@ def paint(painter, image, settings, original_size=None):
             painter.drawImage(rect, image)
     painter.restore()
     painter.setBrush(Qt.NoBrush)
-    painter.setPen(QPen(QColor(20, 28, 45, 22), 1))
+    painter.setPen(QPen(QColor(15, 23, 42, 24), 1))
     painter.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), radius, radius)
 
 
@@ -132,10 +174,10 @@ class BeautyPreview(QWidget):
         self._canvas = None
         self.settings = normalize()
         pattern = QPixmap(16, 16)
-        pattern.fill(QColor('#252c39'))
+        pattern.fill(QColor('#242731'))
         painter = QPainter(pattern)
-        painter.fillRect(0, 0, 8, 8, QColor('#202633'))
-        painter.fillRect(8, 8, 8, 8, QColor('#202633'))
+        painter.fillRect(0, 0, 8, 8, QColor('#1c1f28'))
+        painter.fillRect(8, 8, 8, 8, QColor('#1c1f28'))
         painter.end()
         self._checker = QBrush(pattern)
         self.setMinimumSize(180, 160)
@@ -188,7 +230,7 @@ class BeautyPreview(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor('#0d1119'))
+        painter.fillRect(self.rect(), QColor('#0d0e13'))
         if self._canvas is not None or not self.image.isNull():
             size, _, scale, left, top = self._placement()
             painter.translate(left, top)
@@ -227,9 +269,7 @@ class BeautyChoice(QPushButton):
         self.update()
 
     def label_font(self, painter):
-        font = QFont(self.font())
-        font.setPixelSize(12)
-        font.setWeight(QFont.DemiBold if self.isChecked() else QFont.Normal)
+        font = G.crisp_font(12, QFont.DemiBold if self.isChecked() else QFont.Normal)
         painter.setFont(font)
 
 
@@ -237,60 +277,67 @@ class ColorSwatch(BeautyChoice):
     def __init__(self, key, custom_color, parent=None):
         super().__init__(PRESETS[key][0], parent)
         self.key, self.custom_color = key, custom_color
-        self.setFixedHeight(54)
+        self.setFixedHeight(60)
         self.setAccessibleName('背景 · '+self.text())
         self.setToolTip('选择自定义背景颜色' if key == 'custom' else self.text())
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
         if not self.isEnabled():
             painter.setOpacity(.38)
         stroke = max(1, round(self.devicePixelRatioF())) / self.devicePixelRatioF()
-        rect = QRectF(4, 4, self.width()-8, 29)
+        rect = QRectF(3, 3, self.width()-6, 36)
         path = QPainterPath()
-        path.addRoundedRect(rect, 6, 6)
+        path.addRoundedRect(rect, 8, 8)
         painter.save()
         painter.setClipPath(path)
         _, first, second = PRESETS[self.key]
         if self.key == 'transparent':
             painter.fillRect(rect, QColor('#d8dee8'))
-            for row in range(5):
+            for row in range(6):
                 for col in range(math.ceil(rect.width()/7)):
                     if (row+col) % 2 == 0:
                         painter.fillRect(QRectF(rect.x()+col*7, rect.y()+row*7, 7, 7), QColor('#a8b3c4'))
         else:
-            gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
-            gradient.setColorAt(0, QColor(first or self.custom_color))
-            gradient.setColorAt(1, QColor(second or first or self.custom_color))
-            painter.fillRect(rect, gradient)
+            thumb = _wallpaper_thumb(first)
+            if not thumb.isNull():
+                _draw_cover_pixmap(painter, rect, thumb)
+            else:
+                c1 = first if (isinstance(first, str) and first.startswith('#')) else self.custom_color
+                c2 = second if (isinstance(second, str) and second.startswith('#')) else c1
+                gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
+                gradient.setColorAt(0, QColor(c1))
+                gradient.setColorAt(1, QColor(c2))
+                painter.fillRect(rect, gradient)
         painter.restore()
         painter.setBrush(Qt.NoBrush)
-        painter.setPen(QPen(QColor('#66768f' if self.underMouse() else '#465268'), stroke))
+        painter.setPen(QPen(QColor(255, 255, 255, 72 if self.underMouse() else 30), stroke))
         painter.drawPath(path)
         if self.isChecked() or self.hasFocus():
-            painter.setPen(QPen(QColor('#83b9ff' if self.isChecked() else '#a8caff'), stroke*1.5))
-            painter.drawRoundedRect(rect.adjusted(-2, -2, 2, 2), 8, 8)
+            painter.setPen(QPen(QColor('#3b82f6' if self.isChecked() else '#93c5fd'), stroke*1.8))
+            painter.drawRoundedRect(rect.adjusted(-1.5, -1.5, 1.5, 1.5), 9, 9)
         if self.key == 'custom':
             color = QColor('#28384f' if QColor(self.custom_color).lightnessF() > .6 else '#f1f5ff')
-            painter.setPen(QPen(color, 1.5, Qt.SolidLine, Qt.RoundCap))
+            painter.setPen(QPen(color, 1.6, Qt.SolidLine, Qt.RoundCap))
             x, y = rect.center().x(), rect.center().y()
-            painter.drawLine(QPointF(x-4, y), QPointF(x+4, y))
-            painter.drawLine(QPointF(x, y-4), QPointF(x, y+4))
+            painter.drawLine(QPointF(x-4.5, y), QPointF(x+4.5, y))
+            painter.drawLine(QPointF(x, y-4.5), QPointF(x, y+4.5))
         if self.isChecked():
-            center = QPointF(rect.right()-8, rect.top()+8)
+            center = QPointF(rect.right()-9, rect.top()+9)
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor('#3279df'))
-            painter.drawEllipse(center, 5.5, 5.5)
-            tick = QPainterPath(QPointF(center.x()-2.5, center.y()))
-            tick.lineTo(center.x()-.5, center.y()+2)
-            tick.lineTo(center.x()+3, center.y()-2)
-            painter.setPen(QPen(QColor('#ffffff'), 1.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.setBrush(QColor('#2563eb'))
+            painter.drawEllipse(center, 6, 6)
+            tick = QPainterPath(QPointF(center.x()-2.6, center.y()))
+            tick.lineTo(center.x()-.5, center.y()+2.1)
+            tick.lineTo(center.x()+3.1, center.y()-2.1)
+            painter.setPen(QPen(QColor('#ffffff'), 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             painter.setBrush(Qt.NoBrush)
             painter.drawPath(tick)
         self.label_font(painter)
-        painter.setPen(QColor('#b9d7ff' if self.isChecked() else '#b5c1d3'))
-        painter.drawText(QRectF(0, 36, self.width(), 18), Qt.AlignCenter, self.text())
+        painter.setPen(QColor('#f3f4f6' if self.isChecked() else '#9ca3af'))
+        painter.drawText(QRectF(0, 42, self.width(), 17), Qt.AlignCenter, self.text())
         painter.end()
 
 
@@ -298,7 +345,7 @@ class RatioChoice(BeautyChoice):
     def __init__(self, label, value, parent=None):
         super().__init__(label, parent)
         self.value = value
-        self.setFixedHeight(48)
+        self.setFixedHeight(46)
         self.setAccessibleName('画布比例 · '+label)
         self.setToolTip('跟随原图与留白' if value == 'auto' else label+' 画布')
 
@@ -311,13 +358,13 @@ class RatioChoice(BeautyChoice):
         inset = stroke/2
         rect = QRectF(inset, inset, self.width()-stroke, self.height()-stroke)
         active = self.isChecked()
-        painter.setBrush(QColor('#20324d' if active else '#1d2736' if self.underMouse() else '#171e2b'))
-        painter.setPen(QPen(QColor('#83b9ff' if active or self.hasFocus() else '#586b85' if self.underMouse() else '#344155'), stroke))
-        painter.drawRoundedRect(rect, 7, 7)
+        painter.setBrush(QColor(59, 130, 246, 46) if active else QColor(255, 255, 255, 24 if self.underMouse() else 12))
+        painter.setPen(QPen(QColor('#3b82f6' if active or self.hasFocus() else '#64748b' if self.underMouse() else '#2d3240'), stroke))
+        painter.drawRoundedRect(rect, 8, 8)
         painter.setBrush(Qt.NoBrush)
-        painter.setPen(QPen(QColor('#a8ceff' if active else '#8395b0'), stroke))
+        painter.setPen(QPen(QColor('#93c5fd' if active else '#9ca3af'), stroke))
         if self.value == 'auto':
-            x, y = self.width()/2, 15
+            x, y = self.width()/2, 14
             corners = QPainterPath()
             for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
                 corners.moveTo(x+sx*4, y+sy*5)
@@ -326,12 +373,12 @@ class RatioChoice(BeautyChoice):
             painter.drawPath(corners)
         else:
             a, b = map(int, self.value.split(':'))
-            factor = min(22/a, 14/b)
+            factor = min(22/a, 13/b)
             w, h = a*factor, b*factor
-            painter.drawRoundedRect(QRectF((self.width()-w)/2, 15-h/2, w, h), 1.5, 1.5)
+            painter.drawRoundedRect(QRectF((self.width()-w)/2, 14-h/2, w, h), 1.5, 1.5)
         self.label_font(painter)
-        painter.setPen(QColor('#d6e7ff' if active else '#b5c1d3'))
-        painter.drawText(QRectF(0, 27, self.width(), 17), Qt.AlignCenter, self.text())
+        painter.setPen(QColor('#dbeafe' if active else '#9ca3af'))
+        painter.drawText(QRectF(0, 26, self.width(), 17), Qt.AlignCenter, self.text())
         painter.end()
 
 
@@ -343,26 +390,27 @@ class BeautyPanel(QFrame):
         self.settings = normalize(settings)
         self.setObjectName('beautyPanel')
         self.setFixedWidth(276)
-        self.setStyleSheet(f'''
-        QFrame#beautyPanel {{background:{C.UI_BG_CARD};border-left:1px solid {C.UI_BORDER};}}
-        QWidget#beautyOptions {{background:transparent;}}
-        QLabel {{color:{C.UI_TEXT};background:transparent;}}
-        QCheckBox {{color:{C.UI_TEXT};background:transparent;spacing:8px;}}
-        QSlider {{background:transparent;}}
-        QSlider::groove:horizontal {{height:3px;background:#344155;border-radius:1px;}}
-        QSlider::sub-page:horizontal {{background:#80b4fc;border-radius:1px;}}
-        QSlider::handle:horizontal {{width:12px;margin:-5px 0;background:#dbeafe;border:1px solid #263b58;border-radius:6px;}}
+        self.setStyleSheet('''
+        QFrame#beautyPanel {background:#14151a;border-left:1px solid rgba(255,255,255,0.08);
+          font-family:'Segoe UI','Microsoft YaHei UI';}
+        QWidget#beautyOptions {background:transparent;}
+        QLabel {color:#f4f6fa;background:transparent;font-family:'Segoe UI','Microsoft YaHei UI';}
+        QCheckBox {color:#e5e7eb;background:transparent;spacing:8px;}
+        QSlider {background:transparent;}
+        QSlider::groove:horizontal {height:4px;background:rgba(255,255,255,0.12);border-radius:2px;}
+        QSlider::sub-page:horizontal {background:#2563eb;border-radius:2px;}
+        QSlider::handle:horizontal {width:14px;height:14px;margin:-5px 0;background:#ffffff;border:1px solid rgba(0,0,0,0.22);border-radius:7px;}
         ''')
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 14, 16, 12)
+        root.setContentsMargins(16, 15, 16, 13)
         root.setSpacing(12)
         heading = QHBoxLayout()
         title = QLabel('画布样式')
-        title.setStyleSheet('font-size:14px;font-weight:600;')
+        title.setStyleSheet('font-size:14px;font-weight:700;color:#f8fafc;')
         heading.addWidget(title)
         heading.addStretch()
         self.enabled = SurfaceCheckBox('开启美化')
-        self.enabled.setStyleSheet('font-size:11px;')
+        self.enabled.setStyleSheet('font-size:12px;')
         self.enabled.setChecked(self.settings['enabled'])
         self.enabled.toggled.connect(lambda value: self._change('enabled', value))
         heading.addWidget(self.enabled)
@@ -375,10 +423,11 @@ class BeautyPanel(QFrame):
         root.addWidget(self.options)
         self.background_group = QButtonGroup(self)
         self.background_buttons = {}
-        palette = self._section(options, '背景')
+        palette = self._section(options, '精选背景')
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(8)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
         for index, key in enumerate(PRESETS):
             button = ColorSwatch(key, self.settings['color'])
             self.background_group.addButton(button)
@@ -393,7 +442,7 @@ class BeautyPanel(QFrame):
         ratio_section = self._section(options, '画布比例')
         ratio_grid = QGridLayout()
         ratio_grid.setContentsMargins(0, 0, 0, 0)
-        ratio_grid.setSpacing(8)
+        ratio_grid.setSpacing(7)
         for index, (label, value) in enumerate(RATIOS):
             button = RatioChoice(label, value)
             self.ratio_group.addButton(button)
@@ -403,7 +452,7 @@ class BeautyPanel(QFrame):
             ratio_grid.setColumnStretch(col, 1)
         ratio_section.addLayout(ratio_grid)
         self.ratio_group.buttonClicked.connect(lambda button: self._change('ratio', button.value))
-        details = self._section(options, '细节')
+        details = self._section(options, '画布细节')
         details.setSpacing(6)
         self.sliders = {}
         self._numbers = {}
@@ -412,12 +461,12 @@ class BeautyPanel(QFrame):
             row.setSpacing(9)
             caption = QLabel(label)
             caption.setFixedWidth(30)
-            caption.setStyleSheet('font-size:12px;')
+            caption.setStyleSheet('font-size:12px;color:#9ca3af;')
             row.addWidget(caption)
             number = QLabel(f"{self.settings[key]} {unit}")
-            number.setFixedWidth(42)
+            number.setFixedWidth(44)
             number.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            number.setStyleSheet(f'color:{C.UI_TEXT2};font-size:12px;')
+            number.setStyleSheet('color:#e5e7eb;font-size:12px;')
             slider = QSlider(Qt.Horizontal)
             slider.setMinimumHeight(28)
             slider.setRange(0, upper)
@@ -435,7 +484,7 @@ class BeautyPanel(QFrame):
         root.addWidget(reset)
         self.dimensions = QLabel()
         self.dimensions.setWordWrap(True)
-        self.dimensions.setStyleSheet(f'color:{C.UI_TEXT2};font-size:11px;')
+        self.dimensions.setStyleSheet('color:#6b7280;font-size:11px;')
         root.addWidget(self.dimensions)
         self._sync_controls()
 
@@ -445,7 +494,7 @@ class BeautyPanel(QFrame):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
         title = QLabel(text)
-        title.setStyleSheet('font-size:12px;font-weight:600;color:#bfcde0;')
+        title.setStyleSheet('font-size:12px;font-weight:600;color:#cbd5e1;')
         layout.addWidget(title)
         parent_layout.addLayout(layout)
         return layout

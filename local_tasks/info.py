@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
                                QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
 
 import common as C
+import glass_ui as G
 from polished_controls import SurfaceButton, crisp_window_shadow
 from widgets import CardDialog
 
@@ -41,8 +42,13 @@ def agent_setup_text(configuration, enabled):
 
 
 class McpInfoDialog(CardDialog):
-    def __init__(self, manager, parent=None):
-        super().__init__('M', '本地 MCP', 'Agent 接入', on_top=False, parent=parent)
+    def __init__(self, manager, parent=None, theme=None):
+        if theme is None:
+            theme = getattr(parent, "_theme", None)
+        if theme is None and getattr(manager, "ctl", None) is not None and hasattr(manager.ctl, "S"):
+            theme = manager.ctl.S.get("theme", "light")
+        resolved_theme = "light" if theme == "light" else "dark"
+        super().__init__('M', '本地 MCP', 'Agent 接入', on_top=False, parent=parent, theme=resolved_theme)
         crisp_window_shadow(self, self.body)
         self.manager = manager
         self.configuration = mcp_configuration()
@@ -53,24 +59,17 @@ class McpInfoDialog(CardDialog):
         self.resize(self.width(), min(520, area.height()-32))
         self.content_lay.setSpacing(10)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setStyleSheet('QScrollArea{background:transparent;border:none;}'
-                             'QScrollArea>QWidget>QWidget{background:transparent;}'
-                             'QScrollBar:vertical{width:6px;background:transparent;}'
-                             'QScrollBar::handle:vertical{background:#39465a;border-radius:3px;min-height:24px;}'
-                             'QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}'
-                             'QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}')
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         content = QWidget()
         layout = QVBoxLayout(content)
         layout.setContentsMargins(2, 4, 4, 4)
         layout.setSpacing(10)
         heading = QHBoxLayout()
-        title = QLabel('让 Agent 直接管理简截任务')
-        title.setStyleSheet('font-size:14px;font-weight:600;color:#edf2fa;')
-        heading.addWidget(title, 1)
+        self._title_lbl = QLabel('让 Agent 直接管理简截任务')
+        heading.addWidget(self._title_lbl, 1)
         self.status = QLabel()
         self.status.setAlignment(Qt.AlignCenter)
         self.status.setFixedSize(62, 26)
@@ -78,11 +77,9 @@ class McpInfoDialog(CardDialog):
         layout.addLayout(heading)
         self.readiness = QLabel()
         self.readiness.setWordWrap(True)
-        self.readiness.setStyleSheet('font-size:12px;color:#aab8ca;')
         layout.addWidget(self.readiness)
-        caption = QLabel('STDIO 配置 · 自动使用当前程序路径')
-        caption.setStyleSheet('font-size:11px;color:#8190a6;')
-        layout.addWidget(caption)
+        self._caption_lbl = QLabel('STDIO 配置 · 自动使用当前程序路径')
+        layout.addWidget(self._caption_lbl)
         self.code = QPlainTextEdit()
         self.code.setReadOnly(True)
         self.code.setLineWrapMode(QPlainTextEdit.WidgetWidth)
@@ -92,24 +89,17 @@ class McpInfoDialog(CardDialog):
         self.code.setAccessibleName('MCP JSON 配置')
         self.code.setPlainText(json.dumps(self.configuration, ensure_ascii=False, indent=2))
         self.code.setMinimumHeight(188)
-        self.code.setStyleSheet('QPlainTextEdit{background:#0b111b;color:#cbdaf0;border:none;'
-                                'border-radius:8px;padding:10px;selection-background-color:#315f9c;}'
-                                'QScrollBar:horizontal{height:6px;background:#101722;}'
-                                'QScrollBar::handle:horizontal{background:#39465a;border-radius:3px;min-width:24px;}'
-                                'QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{width:0;}'
-                                'QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal{background:transparent;}')
         layout.addWidget(self.code, 1)
-        hint = QLabel('支持读取、新增、完成、转移与撤销。离线写入先排队，服务就绪后自动提交；冲突保留待处理。移动程序后，请重新复制配置。')
-        hint.setWordWrap(True)
-        hint.setStyleSheet('font-size:11px;color:#8190a6;')
-        layout.addWidget(hint)
-        scroll.setWidget(content)
-        self.content_lay.addWidget(scroll, 1)
+        self._hint_lbl = QLabel('支持读取、新增、完成、转移与撤销。离线写入先排队，服务就绪后自动提交；冲突保留待处理。移动程序后，请重新复制配置。')
+        self._hint_lbl.setWordWrap(True)
+        layout.addWidget(self._hint_lbl)
+        self._scroll.setWidget(content)
+        self.content_lay.addWidget(self._scroll, 1)
 
         actions = QHBoxLayout()
         actions.setSpacing(8)
-        self.copy_json = SurfaceButton('复制 JSON', pixels=12)
-        self.copy_agent = SurfaceButton('复制给 Agent', variant='primary', pixels=12)
+        self.copy_json = SurfaceButton('复制 JSON', pixels=12, theme=self._theme)
+        self.copy_agent = SurfaceButton('复制给 Agent', variant='primary', pixels=12, theme=self._theme)
         for button in (self.copy_json, self.copy_agent):
             button.setFixedHeight(40)
         self.copy_json.setToolTip('粘贴到使用 mcpServers JSON 的 Agent 配置中')
@@ -121,16 +111,57 @@ class McpInfoDialog(CardDialog):
         self.content_lay.addLayout(actions)
         self.feedback = QLabel('复制后可直接粘贴，无需填写端口或密钥。')
         self.feedback.setWordWrap(True)
-        self.feedback.setStyleSheet('font-size:11px;color:#8190a6;')
         self.content_lay.addWidget(self.feedback)
+        self.apply_theme(self._theme)
+
+    def apply_theme(self, theme="dark"):
+        super().apply_theme(theme)
+        if not hasattr(self, "code"):
+            return
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        self._scroll.setStyleSheet(
+            'QScrollArea{background:transparent;border:none;}'
+            'QScrollArea>QWidget>QWidget{background:transparent;}'
+            'QScrollBar:vertical{width:6px;background:transparent;}'
+            f'QScrollBar::handle:vertical{{background:{t["scroll_handle"]};border-radius:3px;min-height:24px;}}'
+            'QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}'
+            'QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}'
+        )
+        self._title_lbl.setStyleSheet(f'font-size:14px;font-weight:600;color:{t["tx"]};background:transparent;')
+        self.readiness.setStyleSheet(f'font-size:12px;color:{t["tx2"]};background:transparent;')
+        self._caption_lbl.setStyleSheet(f'font-size:11px;color:{t["tx3"]};background:transparent;')
+        self._hint_lbl.setStyleSheet(f'font-size:11px;color:{t["tx3"]};background:transparent;')
+        self.feedback.setStyleSheet(f'font-size:11px;color:{t["tx3"]};background:transparent;')
+        if is_dark:
+            c_bg, c_fg, c_bd, c_sel, sb_bg, sb_hd = (
+                '#0f1117', '#dce6f7', 'rgba(255,255,255,18)', '#2563eb', '#14161d', '#39465a'
+            )
+        else:
+            c_bg, c_fg, c_bd, c_sel, sb_bg, sb_hd = (
+                '#f1f5fb', '#0f172a', 'rgba(58,80,138,34)', 'rgba(37,99,235,0.22)', '#e6ecf7', '#94a3b8'
+            )
+        self.code.setStyleSheet(
+            f'QPlainTextEdit{{background:{c_bg};color:{c_fg};border:1px solid {c_bd};'
+            f'border-radius:8px;padding:10px;selection-background-color:{c_sel};}}'
+            f'QScrollBar:horizontal{{height:6px;background:{sb_bg};}}'
+            f'QScrollBar::handle:horizontal{{background:{sb_hd};border-radius:3px;min-width:24px;}}'
+            'QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{width:0;}'
+            'QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal{background:transparent;}'
+        )
+        self.copy_json.set_theme(self._theme)
+        self.copy_agent.set_theme(self._theme)
         self.refresh_status()
 
     def refresh_status(self):
         enabled = bool(getattr(self.manager, 'agent_enabled', lambda: False)())
+        is_dark = (getattr(self, "_theme", "dark") != "light")
         self.status.setText('已开启' if enabled else '未开启')
-        self.status.setStyleSheet('font-size:11px;border-radius:13px;'
-                                  +('color:#8edbc1;background:#15342f;' if enabled else
-                                    'color:#a7b2c4;background:#232d3b;'))
+        if is_dark:
+            st = 'color:#6ee7b7;background:#13342c;' if enabled else 'color:#a7b2c4;background:#232834;'
+        else:
+            st = 'color:#047857;background:#d1fae5;border:1px solid #a7f3d0;' if enabled else 'color:#475569;background:#e2e8f0;border:1px solid #cbd5e1;'
+        self.status.setStyleSheet('font-size:11px;font-weight:600;border-radius:13px;' + st)
         self.readiness.setText('服务已开启。Agent 可以先启动；简截重新打开后会自动补交待处理请求。' if enabled else
                                'Agent 可以先连接并保存待提交请求。开启托盘菜单“本地 MCP（允许 Agent 管理任务）”后，才会写入任务清单。')
 

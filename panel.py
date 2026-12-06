@@ -1,14 +1,23 @@
 # -*- coding: utf-8 -*-
-"""简截 JianJie for Windows — 主面板：无边框 Fluent 风格启动器（动作，搜索/直达键）。"""
+"""简截 JianJie for Windows — 主面板：R319 液态玻璃（浅）× 烟熏曜石（暗）极简精工布局。
+
+三段清爽秩序（19 项功能一屏容纳、零嵌套杂乱、100% ClearType 锐利字体）：
+1. 捕获核心：1 大宝石蓝（区域截图）+ 2 横立体双联（长截图 / 录屏）
+2. 统一内凹托盘：唯一一块物理凹槽，整齐收拢 3×4 共 12 项高频立体微凸按键 + 宝石缎面微立体图标
+3. 轻盈单行系统条：4 枚等宽哑光系统键（网速 / 二维码 / 锁屏 / 回桌面）
+"""
 import ctypes
 import os
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QPainter
-from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel,
-                               QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtCore import (QEasingCurve, QParallelAnimationGroup, QPoint, QPointF,
+                            QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation, Signal)
+from PySide6.QtGui import (QBrush, QColor, QCursor, QFont, QFontMetrics, QGuiApplication,
+                           QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient)
+from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+                               QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 import common as C
+import glass_ui as G
 import icons
 from jj_variant import LITE
 from panel_lifecycle import PanelLaunchSession
@@ -16,153 +25,812 @@ from panel_lifecycle import PanelLaunchSession
 G1 = "内置简截工具"
 G3 = "系统"
 
-# (group, name, glyph, bg, desc, hotkey, controller_method) —— 单字字形图标 + 块状网格，密度优先
+# (group, name, glyph, bg, desc, hotkey, controller_method)
 ACTIONS_FULL = [
-    (G1, "截图", "截", "#3b82f6", "框选 · 标注 · 复制/钉图", "A", "shot"),
+    (G1, "截图", "截", "#2563eb", "框选 · 标注 · 美化导出", "A", "shot"),
     (G1, "截图历史", "图", "#6366f1", "原图与标注 · 随时继续编辑", None, "screenshot_history"),
-    (G1, "长截图", "长", "#10b981", "滚动拼接 · 可编辑标注长图", "S", "long"),
-    (G1, "录屏", "录", "#0ea5e9", "录制选区 MP4", "R", "rec"),   # R136：去红（用户点名「录屏的图标默认不要用红色」）
-    (G1, "屏幕取色", "色", "#d946ef", "放大镜取色 · 色值入板", "C", "colorpick"),   # R103
-    (G1, "提取文字", "文", "#f59e0b", "Windows 离线 OCR", "O", "ocr"),
+    (G1, "长截图", "长", "#059669", "纵向长页与横向表格拼接", "S", "long"),
+    (G1, "录屏", "录", "#0ea5e9", "选区 MP4 · 60 fps", "R", "rec"),
+    (G1, "屏幕取色", "色", "#c026d3", "放大镜像素取色 · 色值入板", "C", "colorpick"),
+    (G1, "提取文字", "文", "#d97706", "Windows 离线 OCR", "O", "ocr"),
     (G1, "剪贴板历史", "贴", "#64748b", "最近复制记录", None, "clip"),
     (G1, "简捷互传", "传", C.UI_BADGE_TO, "手机与电脑 · 图片 / 文字 / 文件", None, "phone_receive"),
     (G1, "iPhone 投屏", "投", "#6366f1", "AirPlay · 手机画面与声音", None, "iphone_mirror"),
-    (G1, "一键快剪", "剪", "#f97316", "按秒截取片段", None, "trim"),
-    (G1, "一键改图", "图", "#14b8a6", "画图打开最近截图", None, "imgedit"),
-    (G1, "二维码生成", "生", "#78716c", "文本生成二维码", None, "qr_gen"),
-    (G1, "日历", "历", "#e11d48", "节假日与调休", "K", "calendar"),
-    (G1, "网速", "速", "#2dd4bf", "悬浮网速 + 一键测速", "N", "netspeed"),
-    (G1, "番茄钟", "钟", "#fb7185", "专注 25 分钟", "B", "pomodoro"),
-    (G1, "文件搜索", "搜", "#22c55e", "Everything 式全盘秒搜", None, "fsearch"),
-    (G1, "任务清单", "务", "#eab308", "随手记 · 勾选完成", None, "note"),   # R87b 面板入口
-    (G3, "锁屏", "锁", "#6366f1", "立即锁定电脑", "L", "lock"),   # R124 由 G1 挪入系统组
+    (G1, "一键快剪", "剪", "#ea580c", "按秒截取视频片段", None, "trim"),
+    (G1, "一键改图", "图", "#0d9488", "画图打开最近截图", None, "imgedit"),
+    (G1, "二维码生成", "生", "#64748b", "文本生成二维码", None, "qr_gen"),
+    (G1, "日历", "历", "#0891b2", "节假日与调休", "K", "calendar"),
+    (G1, "网速", "速", "#0ea5e9", "悬浮网速 + 一键测速", "N", "netspeed"),
+    (G1, "番茄钟", "钟", "#e11d48", "专注 25 分钟", "B", "pomodoro"),
+    (G1, "文件搜索", "搜", "#16a34a", "Everything 式全盘秒搜", None, "fsearch"),
+    (G1, "任务清单", "务", "#ca8a04", "随手记 · 勾选完成", None, "note"),
+    (G3, "锁屏", "锁", "#6366f1", "立即锁定电脑", "L", "lock"),
     (G3, "快速回桌", "桌", "#8b5cf6", "模拟 Win+D", "W", "showdesk"),
-    # R139：「明暗主题切换」块退役（用户点名「面板最下方的那个切换主题就可以去掉了」，
-    # 右上角头部已有 sun-moon 钮 toggle_theme_placeholder，功能重复）；Controller.theme 保留
 ]
 
-# R107/R108 轻量版（截图+长截图+GIF）：只留核心动作 + 系统组（设置性质不算功能入口）
-# GIF 无面板块，入口在截图工具条（capture.py），与全量版同式
 _ACTIONS_LITE_KEEP = {"截图", "长截图", "截图历史"}
 ACTIONS = ([a for a in ACTIONS_FULL if a[0] == G3 or a[1] in _ACTIONS_LITE_KEEP]
            if LITE else ACTIONS_FULL)
 
-# R133 lucide 图标映射（meth → lucide name，design.md §3；ACTIONS 的 glyph 单字字段随之退役）
 ACT_LUCIDE = {
     "shot": "scissors", "long": "scroll", "rec": "monitor-play", "colorpick": "pipette",
-    "ocr": "scan-text", "clip": "clipboard-list", "trim": "film", "imgedit": "paintbrush", "screenshot_history": "history",
-    "qr_gen": "qr-code", "phone_receive": "smartphone", "calendar": "calendar-days", "netspeed": "gauge",
-    "pomodoro": "timer", "fsearch": "file-search", "note": "list-todo",
-    "lock": "lock", "showdesk": "monitor", "iphone_mirror": "airplay",
-}   # R139：theme 映射随面板块退役（头部 sun-moon 钮为硬编码图标，不走本表）
+    "ocr": "scan-text", "clip": "clipboard-list", "trim": "film", "imgedit": "paintbrush",
+    "screenshot_history": "history", "qr_gen": "qr-code", "phone_receive": "smartphone",
+    "calendar": "calendar-days", "netspeed": "gauge", "pomodoro": "timer",
+    "fsearch": "file-search", "note": "list-todo", "lock": "lock", "showdesk": "monitor",
+    "iphone_mirror": "airplay",
+}
+
+_HERO_METHS = ("shot", "long", "rec")
+_HERO_ICONS = {"shot": "capture-lens", "long": "scroll-tall", "rec": "cam-rec"}
+# R335 方案 C：左右 Bento 物理分舱（左：图像与媒体 2×3 | 右上：多端互联 2×1 | 右下：桌面效率 2×2）
+_BENTO_MEDIA_METHS = (
+    "screenshot_history", "clip",
+    "colorpick", "ocr",
+    "imgedit", "trim",
+)
+_BENTO_CONNECT_METHS = ("phone_receive", "iphone_mirror")
+_BENTO_WORK_METHS = ("fsearch", "note", "pomodoro", "calendar")
+_TRAY_METHS = _BENTO_MEDIA_METHS + _BENTO_CONNECT_METHS + _BENTO_WORK_METHS
+_SYS_METHS = ("netspeed", "qr_gen", "lock", "showdesk")
+_SYS_LABELS = {"二维码生成": "二维码", "快速回桌": "回桌面"}
+
+# 宝石缎面微立体图标色系映射
+_MEDALLION_MAP = {
+    "long": "emerald", "rec": "sky",
+    "screenshot_history": "indigo", "colorpick": "plum", "ocr": "amber",
+    "clip": "slate", "phone_receive": "cobalt", "iphone_mirror": "indigo",
+    "trim": "coral", "imgedit": "teal", "fsearch": "emerald",
+    "note": "amber", "pomodoro": "rose", "calendar": "sky",
+}
+
+
+class _HoverAnim:
+    """120ms OutCubic 悬停平滑插值器（仅在进出瞬间触发重绘，静态零占用）。"""
+
+    def __init__(self, widget, duration=120):
+        self._w = widget
+        self.value = 0.0
+        self._anim = QVariantAnimation(widget)
+        self._anim.setDuration(duration)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._on_val)
+
+    def _on_val(self, v):
+        self.value = float(v)
+        self._w.update()
+
+    def to(self, target):
+        target = 1.0 if target else 0.0
+        if QGuiApplication.platformName() == "offscreen":
+            self._anim.stop()
+            self.value = target
+            self._w.update()
+            return
+        if abs(self.value - target) < 1e-3 and self._anim.state() != QVariantAnimation.Running:
+            return
+        self._anim.stop()
+        self._anim.setStartValue(self.value)
+        self._anim.setEndValue(target)
+        self._anim.start()
 
 
 class _HoverIconBtn(QPushButton):
-    """R159 头部图标钮 hover 图标变亮（用户点名「关闭等那 3 个按钮悬浮还是暗的，图标应该变亮」）：
-    QSS 的 color 管不到 QIcon 已着色像素——预生成常态(tx2)/悬停(tx) 双图标，enter/leave 切换；
-    深色 a7adbc→eef1f7 变亮、浅色 4c5364→1d1d2b 变深，同向主文本色收＝对比增强。
-    retheme 只刷 QSS 不重建图标，retint(pal) 供其重生成双图标（防跨主题残色）。"""
+    """头部立体圆形按键：微凸曲面 + 120ms 平滑悬停过渡 + 实时 DPR 矢量图标。"""
 
-    def __init__(self, name, size, sw, pal, parent=None):
+    def __init__(self, name, size, sw, pal, parent=None, danger=False, alt_name=None):
         super().__init__(parent)
-        self._ic_name, self._ic_size, self._ic_sw = name, size, sw
+        self._ic_name, self._ic_alt = name, alt_name
+        self._ic_size, self._ic_sw = size, sw
+        self._danger = danger
+        self._pal = pal
+        self.setFixedSize(32, 32)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.NoFocus)
+        self._ha = _HoverAnim(self, 120)
         self.retint(pal)
 
-    def _apply(self, ic):
-        self._cur = ic                      # 自存引用：PySide icon() 返回值类型不保证同一对象
-        self.setIcon(ic)
+    def _active_name(self):
+        if self._ic_alt and self._pal is C.DARK:
+            return self._ic_alt
+        return self._ic_name
 
     def retint(self, pal):
-        self._ic_n = icons.lucide_icon(self._ic_name, pal['tx2'], self._ic_size, sw=self._ic_sw)
-        self._ic_h = icons.lucide_icon(self._ic_name, pal['tx'], self._ic_size, sw=self._ic_sw)
-        self._apply(self._ic_h if self.underMouse() else self._ic_n)
+        self._pal = pal
+        t = G.tokens("dark" if pal is C.DARK else "light")
+        nm = self._active_name()
+        self._ic_n = icons.lucide_icon(nm, t["tx2"], self._ic_size, sw=self._ic_sw)
+        self._ic_h = icons.lucide_icon(
+            nm, "#ef4444" if self._danger else t["tx"], self._ic_size, sw=self._ic_sw)
+        self.update()
 
     def enterEvent(self, e):
-        self._apply(self._ic_h)
+        self._ha.to(True)
         super().enterEvent(e)
 
     def leaveEvent(self, e):
-        self._apply(self._ic_n)
+        self._ha.to(False)
         super().leaveEvent(e)
+
+    def paintEvent(self, ev):
+        is_dark = (self._pal is C.DARK)
+        t = G.tokens("dark" if is_dark else "light")
+        ht = self._ha.value
+        down = self.isDown()
+        dpr = self.devicePixelRatioF()
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -2)
+        if down:
+            r = r.translated(0, 0.7)
+        elif ht > 0.01:
+            r = r.translated(0, -0.45 * ht)
+
+        if self._danger and ht > 0.01:
+            top_c = G.lerp_color(t["key_top"], QColor(239, 68, 68, 42 if is_dark else 30), ht)
+            bot_c = G.lerp_color(t["key_bot"], QColor(220, 38, 38, 32 if is_dark else 20), ht)
+            bd = G.lerp_color(t["key_border_outer"], QColor(239, 68, 68, 126), ht)
+            ic_col = "#f87171" if (is_dark and ht > 0.45) else ("#dc2626" if ht > 0.45 else t["tx2"])
+        elif down:
+            top_c, bot_c, bd = t["key_press_top"], t["key_press_bot"], t["key_border_hover"]
+            ic_col = t["tx"]
+        else:
+            top_c = G.lerp_color(t["key_top"], t["key_hover_top"], ht)
+            bot_c = G.lerp_color(t["key_bot"], t["key_hover_bot"], ht)
+            bd = G.lerp_color(t["key_border_outer"], t["key_border_hover"], ht)
+            ic_col = t["tx"] if ht > 0.45 else t["tx2"]
+
+        drop_c = G.lerp_color(t["key_drop_sh"], t["key_drop_sh_hover"], ht)
+        G.paint_sculpted_key(
+            p, r, r.width() / 2.0, top_c, bot_c, bd,
+            top_hi=t["key_top_hi"], bot_sh=t["key_bot_sh"],
+            drop_sh=drop_c, dpr=dpr, pressed=down, crystal_light=not is_dark,
+        )
+        pm = icons.lucide(self._active_name(), ic_col, self._ic_size, dpr=dpr, sw=self._ic_sw)
+        p.drawPixmap(QPointF(round(r.center().x() - self._ic_size / 2.0),
+                             round(r.center().y() - self._ic_size / 2.0)), pm)
+        p.end()
+
+
+class _HeroCaptureBig(QFrame):
+    """第一层左：宝石蓝立体大快门卡（区域截图），12px 精工圆角 + 120ms 悬停过渡 + 键盘焦点支持。"""
+
+    def __init__(self, panel, name, meth, color_hex, desc, shortcut_text):
+        super().__init__()
+        self._panel = panel
+        self._name = name
+        self._display = "区域截图" if meth == "shot" else name
+        self._desc = desc
+        self._meth = meth
+        self._color = color_hex
+        self._shortcut = shortcut_text
+        self.setObjectName("actBlock")
+        self.setFixedHeight(114)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMouseTracking(True)
+        self.setToolTip(f"{self._display}（{desc}）" + (f" · {shortcut_text}" if shortcut_text else ""))
+        self._down = False
+        self._kbd_focused = False
+        self._ha = _HoverAnim(self, 120)
+        self._em = QLabel(self)
+        self._em.setObjectName("emLbl")
+        self._em.setProperty("lucide", "true")
+        self._em.setPixmap(icons.lucide(ACT_LUCIDE.get(meth, "scissors"), color_hex, 22))
+        self._em.hide()
+
+    def set_shortcut(self, text):
+        self._shortcut = text
+        self.update()
+
+    def set_kbd_focused(self, on):
+        on = bool(on)
+        if self._kbd_focused != on:
+            self._kbd_focused = on
+            self.update()
+
+    def enterEvent(self, e):
+        self._panel._clear_kbd_on_mouse()
+        self._ha.to(True)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._down = False
+        self._ha.to(False)
+        super().leaveEvent(e)
+
+    def mousePressEvent(self, ev):
+        if ev.button() == Qt.LeftButton:
+            self._down = True
+            self.update()
+            self.fire()
+            ev.accept()
+            return
+        super().mousePressEvent(ev)
+
+    def mouseReleaseEvent(self, ev):
+        if self._down:
+            self._down = False
+            self.update()
+        super().mouseReleaseEvent(ev)
+
+    def paintEvent(self, ev):
+        t = self._panel._gtok()
+        is_dark = t["is_dark"]
+        ht = max(self._ha.value, 0.7 if self._kbd_focused else 0.0)
+        dpr = self.devicePixelRatioF()
+        px = max(1, round(dpr)) / max(1.0, dpr)
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -3)
+        if self._down:
+            r = r.translated(0, 1.2)
+        elif ht > 0.01:
+            r = r.translated(0, -0.55 * ht)
+
+        # 宝石蓝地面柔光反射影（12px 精工圆角）
+        if not self._down:
+            p.setPen(Qt.NoPen)
+            sh_a0 = 46 if is_dark else 38
+            sh_a1 = 68 if is_dark else 58
+            p.setBrush(QColor(37, 99, 235, round(sh_a0 + (sh_a1 - sh_a0) * ht)))
+            p.drawRoundedRect(r.translated(0, 2.8).adjusted(1, 0, -1, 1), 12, 12)
+
+        # 155° 宝石蓝立体渐层（120ms 平滑插值）
+        grad = QLinearGradient(r.topLeft(), r.bottomRight())
+        a_hero = 255 if is_dark else round(224 + 16 * ht)
+        c0 = G.lerp_color("#3b82f6", "#5292fa" if is_dark else "#4b8ff9", ht)
+        c1 = G.lerp_color("#2563eb" if is_dark else "#3568f0", "#2f6ef2" if is_dark else "#3b6bf6", ht)
+        c2 = G.lerp_color("#1e40af" if is_dark else "#284fd8", "#1e48c4" if is_dark else "#2b52e0", ht)
+        for c in (c0, c1, c2):
+            c.setAlpha(a_hero)
+        grad.setColorAt(0.0, c0)
+        grad.setColorAt(0.54, c1)
+        grad.setColorAt(1.0, c2)
+
+        p.setBrush(QBrush(grad))
+        p.setPen(QPen(QColor(255, 255, 255, 62 if is_dark else 168), px * (1.0 if is_dark else 1.25)))
+        p.drawRoundedRect(r, 12, 12)
+
+        # 顶部柔光弧面高光
+        clip = QPainterPath()
+        clip.addRoundedRect(r, 12, 12)
+        p.save()
+        p.setClipPath(clip)
+        arc = QRadialGradient(r.center().x(), r.top() - r.height() * 0.15, r.width() * 0.78)
+        arc.setColorAt(0.0, QColor(255, 255, 255, round(72 + 18 * ht)))
+        arc.setColorAt(0.7, QColor(255, 255, 255, 10))
+        arc.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillRect(r, arc)
+        p.setPen(QPen(QColor(255, 255, 255, 118), px * 1.15))
+        p.drawLine(QPointF(r.left() + 10, r.top() + px * 0.7),
+                   QPointF(r.right() - 10, r.top() + px * 0.7))
+        p.restore()
+
+        # 左上磨砂图标球（38×38，8px 克制圆角）
+        orb = QRectF(round(r.left() + 16), round(r.top() + 14), 38, 38)
+        p.setBrush(QColor(255, 255, 255, round(46 + 14 * ht)))
+        p.setPen(QPen(QColor(255, 255, 255, 78), px))
+        p.drawRoundedRect(orb, 8, 8)
+        ic_name = _HERO_ICONS.get(self._meth, ACT_LUCIDE.get(self._meth, "scissors"))
+        ic_pm = icons.lucide(ic_name, "#ffffff", 20, dpr=dpr, sw=2.0)
+        p.drawPixmap(QPointF(round(orb.center().x() - 10), round(orb.center().y() - 10)), ic_pm)
+
+        # 右上磨砂快捷键胶囊（5px 精工圆角）
+        if self._shortcut:
+            fk = G.crisp_font(11, QFont.DemiBold, latin=True)
+            p.setFont(fk)
+            tw = QFontMetrics(fk).horizontalAdvance(self._shortcut) + 14
+            pill = QRectF(round(r.right() - 16 - tw), round(r.top() + 22), tw, 21)
+            p.setBrush(QColor(255, 255, 255, 44))
+            p.setPen(QPen(QColor(255, 255, 255, 66), px))
+            p.drawRoundedRect(pill, 5, 5)
+            p.setPen(QColor(255, 255, 255, 244))
+            p.drawText(pill, Qt.AlignCenter, self._shortcut)
+
+        # 左下标题与副文
+        ft = G.crisp_font(16, QFont.Bold)
+        p.setFont(ft)
+        p.setPen(QColor("#ffffff"))
+        p.drawText(QRectF(round(r.left() + 16), round(r.bottom() - 48), r.width() - 32, 22),
+                   Qt.AlignLeft | Qt.AlignVCenter, self._display)
+
+        fs = G.crisp_font(11, QFont.Normal)
+        p.setFont(fs)
+        p.setPen(QColor(255, 255, 255, 206))
+        p.drawText(QRectF(round(r.left() + 16), round(r.bottom() - 25), r.width() - 32, 16),
+                   Qt.AlignLeft | Qt.AlignVCenter, self._desc)
+
+        if self._kbd_focused:
+            # 深蓝主卡上用纯净亮白外框，确保焦点对比度极高
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(255, 255, 255, 235), px * 1.8))
+            p.drawRoundedRect(r.adjusted(px * 0.5, px * 0.5, -px * 0.5, -px * 0.5), 11.5, 11.5)
+        p.end()
+
+
+class _HeroCaptureWide(QFrame):
+    """第一层右：横排立体双联键（长截图 / 录屏），10px 圆角 + 120ms 悬停平滑过渡 + 键盘焦点。"""
+
+    def __init__(self, panel, name, meth, color_hex, desc, shortcut_text):
+        super().__init__()
+        self._panel = panel
+        self._name = name
+        self._desc = desc
+        self._meth = meth
+        self._color = color_hex
+        self._shortcut = shortcut_text
+        self.setObjectName("actBlock")
+        self.setFixedHeight(52)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMouseTracking(True)
+        self.setToolTip(f"{name}（{desc}）" + (f" · {shortcut_text}" if shortcut_text else ""))
+        self._down = False
+        self._kbd_focused = False
+        self._ha = _HoverAnim(self, 120)
+        self._em = QLabel(self)
+        self._em.setObjectName("emLbl")
+        self._em.setProperty("lucide", "true")
+        self._em.setPixmap(icons.lucide(ACT_LUCIDE.get(meth, "scissors"), color_hex, 18))
+        self._em.hide()
+
+    def set_shortcut(self, text):
+        self._shortcut = text
+        self.update()
+
+    def set_kbd_focused(self, on):
+        on = bool(on)
+        if self._kbd_focused != on:
+            self._kbd_focused = on
+            self.update()
+
+    def enterEvent(self, e):
+        self._panel._clear_kbd_on_mouse()
+        self._ha.to(True)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._down = False
+        self._ha.to(False)
+        super().leaveEvent(e)
+
+    def mousePressEvent(self, ev):
+        if ev.button() == Qt.LeftButton:
+            self._down = True
+            self.update()
+            self.fire()
+            ev.accept()
+            return
+        super().mousePressEvent(ev)
+
+    def mouseReleaseEvent(self, ev):
+        if self._down:
+            self._down = False
+            self.update()
+        super().mouseReleaseEvent(ev)
+
+    def paintEvent(self, ev):
+        t = self._panel._gtok()
+        ht = max(self._ha.value, 0.75 if self._kbd_focused else 0.0)
+        dpr = self.devicePixelRatioF()
+        px = max(1, round(dpr)) / max(1.0, dpr)
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -2)
+        if self._down:
+            r = r.translated(0, 0.9)
+        elif ht > 0.01:
+            r = r.translated(0, -0.45 * ht)
+
+        if self._down:
+            top_c, bot_c, bd = t["key_press_top"], t["key_press_bot"], t["key_border_hover"]
+        else:
+            top_c = G.lerp_color(t["key_top"], t["key_hover_top"], ht)
+            bot_c = G.lerp_color(t["key_bot"], t["key_hover_bot"], ht)
+            bd = G.lerp_color(t["key_border_outer"], t["key_border_hover"], ht)
+        drop_c = G.lerp_color(t["key_drop_sh"], t["key_drop_sh_hover"], ht)
+        G.paint_sculpted_key(
+            p, r, 10, top_c, bot_c, bd,
+            top_hi=t["key_top_hi"], bot_sh=t["key_bot_sh"],
+            drop_sh=drop_c, dpr=dpr, pressed=self._down, crystal_light=not t["is_dark"],
+        )
+
+        # 34×34 图标方章（7px 统一精工圆角）
+        med = QRectF(round(r.left() + 12), round(r.center().y() - 17), 34, 34)
+        ic_name = _HERO_ICONS.get(self._meth, ACT_LUCIDE.get(self._meth, "scissors"))
+        G.paint_medallion(p, med, 7, ic_name, _MEDALLION_MAP.get(self._meth, "cobalt"),
+                          icon_size=17, dpr=dpr, hovered=ht > 0.35, crystal_light=not t["is_dark"])
+
+        # 右侧快捷键胶囊宽度预留（5px 圆角）
+        kbd_w = 0
+        if self._shortcut:
+            fk = G.crisp_font(11, QFont.Medium, latin=True)
+            p.setFont(fk)
+            tw = QFontMetrics(fk).horizontalAdvance(self._shortcut) + 14
+            pill = QRectF(round(r.right() - 14 - tw), round(r.center().y() - 10), tw, 20)
+            p.setBrush(t["kbd_bg"])
+            p.setPen(QPen(t["kbd_border"], px))
+            p.drawRoundedRect(pill, 5, 5)
+            p.setPen(QColor(t["kbd_tx"]))
+            p.drawText(pill, Qt.AlignCenter, self._shortcut)
+            kbd_w = tw + 22
+
+        tx_left = round(med.right() + 12)
+        tx_w = max(40, r.right() - tx_left - kbd_w - 8)
+        ft = G.crisp_font(14, QFont.DemiBold)
+        p.setFont(ft)
+        p.setPen(QColor(t["tx"]))
+        p.drawText(QRectF(tx_left, round(r.top() + 8), tx_w, 19), Qt.AlignLeft | Qt.AlignVCenter, self._name)
+
+        fs = G.crisp_font(11, QFont.Normal)
+        p.setFont(fs)
+        p.setPen(QColor(t["tx3"]))
+        sub = QFontMetrics(fs).elidedText(self._desc, Qt.ElideRight, int(tx_w))
+        p.drawText(QRectF(tx_left, round(r.top() + 27), tx_w, 16), Qt.AlignLeft | Qt.AlignVCenter, sub)
+
+        if self._kbd_focused:
+            G.paint_focus_ring(p, r, 10, is_dark=t["is_dark"], dpr=dpr)
+        p.end()
+
+
+class _RecessedTrayFrame(QWidget):
+    """第二层：轻盈内凹 Bento 分舱托盘（12px 精工圆角），承托分类工具键。"""
+
+    def __init__(self, panel):
+        super().__init__()
+        self._panel = panel
+
+    def paintEvent(self, ev):
+        p = QPainter(self)
+        theme = "dark" if self._panel.pal is C.DARK else "light"
+        G.paint_recessed_tray(p, self.rect(), 12, theme=theme, dpr=self.devicePixelRatioF())
+        p.end()
+
+
+class _BentoSectionHeader(QWidget):
+    """R335 Bento 分舱微标头：柔和语义色点 + 11px 分类名 + 右侧弱化项数（FreeType 锐利自绘）。"""
+
+    def __init__(self, panel, title, count_text, dot_hex="#2563eb", dark_dot_hex="#60a5fa"):
+        super().__init__()
+        self._panel = panel
+        self._title = title
+        self._count = count_text
+        self._dot_light = dot_hex
+        self._dot_dark = dark_dot_hex
+        self.setFixedHeight(16)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+
+    def paintEvent(self, ev):
+        t = self._panel._gtok()
+        is_dark = t["is_dark"]
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = QRectF(self.rect())
+        # 左侧 5px 语义微圆点
+        dot_c = QColor(self._dot_dark if is_dark else self._dot_light)
+        dot_c.setAlpha(185 if is_dark else 165)
+        p.setPen(Qt.NoPen)
+        p.setBrush(dot_c)
+        cy = r.center().y()
+        p.drawEllipse(QPointF(r.left() + 4.5, cy), 2.5, 2.5)
+        # 分类标题
+        ft = G.crisp_font(11, QFont.DemiBold)
+        p.setFont(ft)
+        p.setPen(QColor(t["tx2"] if not is_dark else t["tx3"]))
+        p.drawText(QRectF(r.left() + 12, r.top(), r.width() - 56, r.height()),
+                   Qt.AlignVCenter | Qt.AlignLeft, self._title)
+        # 右侧数量微标
+        fc = G.crisp_font(10, QFont.Normal)
+        p.setFont(fc)
+        cnt_c = QColor(t["tx3"])
+        cnt_c.setAlpha(175 if is_dark else 165)
+        p.setPen(cnt_c)
+        p.drawText(QRectF(r.right() - 46, r.top(), 44, r.height()),
+                   Qt.AlignVCenter | Qt.AlignRight, self._count)
+        p.end()
+
+
+class _SculptedToolTile(QFrame):
+    """第二层内：Bento 分类按键（8.5px 圆角 + 7px 图标章 + 120ms 悬停平滑 + 键盘焦点）。"""
+
+    def __init__(self, panel, name, meth, color_hex, desc, hk, height=46):
+        super().__init__()
+        self._panel = panel
+        self._name = name
+        self._meth = meth
+        self._color = color_hex
+        self.setObjectName("actBlock")
+        self.setFixedHeight(height)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMouseTracking(True)
+        self.setToolTip(f"{name}（{desc}）" + (f" · 直达 {hk}" if hk else ""))
+        self._down = False
+        self._kbd_focused = False
+        self._ha = _HoverAnim(self, 120)
+        self._em = QLabel(self)
+        self._em.setObjectName("emLbl")
+        self._em.setProperty("lucide", "true")
+        self._em.setPixmap(icons.lucide(ACT_LUCIDE.get(meth, "scissors"), color_hex, 16))
+        self._em.hide()
+
+    def set_kbd_focused(self, on):
+        on = bool(on)
+        if self._kbd_focused != on:
+            self._kbd_focused = on
+            self.update()
+
+    def enterEvent(self, e):
+        self._panel._clear_kbd_on_mouse()
+        self._ha.to(True)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._down = False
+        self._ha.to(False)
+        super().leaveEvent(e)
+
+    def mousePressEvent(self, ev):
+        if ev.button() == Qt.LeftButton:
+            self._down = True
+            self.update()
+            self.fire()
+            ev.accept()
+            return
+        super().mousePressEvent(ev)
+
+    def mouseReleaseEvent(self, ev):
+        if self._down:
+            self._down = False
+            self.update()
+        super().mouseReleaseEvent(ev)
+
+    def paintEvent(self, ev):
+        t = self._panel._gtok()
+        ht = max(self._ha.value, 0.75 if self._kbd_focused else 0.0)
+        dpr = self.devicePixelRatioF()
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -2)
+        if self._down:
+            r = r.translated(0, 0.8)
+        elif ht > 0.01:
+            r = r.translated(0, -0.45 * ht)
+
+        if self._down:
+            top_c, bot_c, bd = t["key_press_top"], t["key_press_bot"], t["key_border_hover"]
+        else:
+            top_c = G.lerp_color(t["key_top"], t["key_hover_top"], ht)
+            bot_c = G.lerp_color(t["key_bot"], t["key_hover_bot"], ht)
+            bd = G.lerp_color(t["key_border_outer"], t["key_border_hover"], ht)
+        drop_c = G.lerp_color(t["key_drop_sh"], t["key_drop_sh_hover"], ht)
+        G.paint_sculpted_key(
+            p, r, 8.5, top_c, bot_c, bd,
+            top_hi=t["key_top_hi"], bot_sh=t["key_bot_sh"],
+            drop_sh=drop_c, dpr=dpr, pressed=self._down, crystal_light=not t["is_dark"],
+        )
+
+        med_s = 28
+        med = QRectF(round(r.left() + 10), round(r.center().y() - med_s / 2), med_s, med_s)
+        G.paint_medallion(p, med, 7, ACT_LUCIDE.get(self._meth, "scissors"),
+                          _MEDALLION_MAP.get(self._meth, "slate"),
+                          icon_size=14, dpr=dpr, hovered=ht > 0.35, crystal_light=not t["is_dark"])
+
+        f = G.crisp_font(13, QFont.Normal)
+        p.setFont(f)
+        p.setPen(QColor(t["tx"]))
+        p.drawText(QRectF(round(med.right() + 9), r.top(), r.right() - med.right() - 15, r.height()),
+                   Qt.AlignVCenter | Qt.AlignLeft, self._name)
+
+        if self._kbd_focused:
+            G.paint_focus_ring(p, r, 8.5, is_dark=t["is_dark"], dpr=dpr)
+        p.end()
+
+
+class _SystemMatteKey(QFrame):
+    """第三层：底部单行 4 枚等宽系统键（8px 圆角 + 120ms 悬停平滑 + 键盘焦点）。"""
+
+    def __init__(self, panel, name, meth, color_hex, desc, hk):
+        super().__init__()
+        self._panel = panel
+        self._name = name
+        self._display = _SYS_LABELS.get(name, name)
+        self._meth = meth
+        self._color = color_hex
+        self.setObjectName("tile")
+        self.setFixedHeight(36)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMouseTracking(True)
+        self.setToolTip(f"{name}（{desc}）" + (f" · 直达 {hk}" if hk else ""))
+        self._down = False
+        self._kbd_focused = False
+        self._ha = _HoverAnim(self, 120)
+        self._em = QLabel(self)
+        self._em.setObjectName("emLbl")
+        self._em.setProperty("lucide", "true")
+        self._em.setPixmap(icons.lucide(ACT_LUCIDE.get(meth, "scissors"), color_hex, 13))
+        self._em.hide()
+
+    def set_kbd_focused(self, on):
+        on = bool(on)
+        if self._kbd_focused != on:
+            self._kbd_focused = on
+            self.update()
+
+    def enterEvent(self, e):
+        self._panel._clear_kbd_on_mouse()
+        self._ha.to(True)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._down = False
+        self._ha.to(False)
+        super().leaveEvent(e)
+
+    def mousePressEvent(self, ev):
+        if ev.button() == Qt.LeftButton:
+            self._down = True
+            self.update()
+            self.fire()
+            ev.accept()
+            return
+        super().mousePressEvent(ev)
+
+    def mouseReleaseEvent(self, ev):
+        if self._down:
+            self._down = False
+            self.update()
+        super().mouseReleaseEvent(ev)
+
+    def paintEvent(self, ev):
+        t = self._panel._gtok()
+        ht = max(self._ha.value, 0.75 if self._kbd_focused else 0.0)
+        dpr = self.devicePixelRatioF()
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -1.5)
+        if self._down:
+            r = r.translated(0, 0.6)
+        elif ht > 0.01:
+            r = r.translated(0, -0.35 * ht)
+
+        if self._down:
+            top_c, bot_c, bd = t["key_press_top"], t["key_press_bot"], t["key_border_hover"]
+        else:
+            top_c = G.lerp_color(t["sys_top"], t["sys_hover_top"], ht)
+            bot_c = G.lerp_color(t["sys_bot"], t["sys_hover_bot"], ht)
+            bd = G.lerp_color(t["key_border_outer"], t["key_border_hover"], ht)
+        drop_c = QColor(t["key_drop_sh"].red(), t["key_drop_sh"].green(), t["key_drop_sh"].blue(),
+                        round(t["key_drop_sh"].alpha() * ht)) if ht > 0.02 else None
+        G.paint_sculpted_key(
+            p, r, 8, top_c, bot_c, bd,
+            top_hi=t["key_top_hi"],
+            drop_sh=drop_c,
+            dpr=dpr, pressed=self._down, crystal_light=not t["is_dark"],
+        )
+
+        f = G.crisp_font(12, QFont.Medium)
+        p.setFont(f)
+        tw = QFontMetrics(f).horizontalAdvance(self._display)
+        ic_s = 14
+        gap = 7
+        total_w = ic_s + gap + tw
+        sx = round(r.center().x() - total_w / 2.0)
+
+        ic_col = t["tx"] if ht > 0.45 else t["tx2"]
+        pm = icons.lucide(ACT_LUCIDE.get(self._meth, "monitor"), ic_col, ic_s, dpr=dpr, sw=1.9)
+        p.drawPixmap(QPointF(sx, round(r.center().y() - ic_s / 2.0)), pm)
+        p.setPen(QColor(ic_col))
+        p.drawText(QRectF(sx + ic_s + gap, r.top(), tw + 4, r.height()),
+                   Qt.AlignVCenter | Qt.AlignLeft, self._display)
+
+        if self._kbd_focused:
+            G.paint_focus_ring(p, r, 8, is_dark=t["is_dark"], dpr=dpr)
+        p.end()
 
 
 class Panel(QWidget):
     actionTriggered = Signal(str, str)   # (method, arg)
+    COLS = 3
 
     def __init__(self, settings):
         super().__init__(None)
-        # 不用 WindowStaysOnTop：呼出时置前，点其他窗口时正常被盖住（同普通应用）
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         self.setWindowTitle("简截 Lite" if LITE else "简截")
         self._storage_paths = {}
-        self._storage_text = ""             # R116 单行显示文本（由 refresh_storage 填）
-        self._storage_state = "unset"       # ready / unset / broken（决定路径行配色）
-        self.setWindowIcon(C.app_qicon())    # 任务栏按钮用应用图标，不落回 pythonw 默认
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self._storage_text = ""
+        self._storage_state = "unset"
+        self.setWindowIcon(C.app_qicon())
         self.S = settings
         self.launch_session = PanelLaunchSession(self)
-        self.pal = C.palette(settings.get("theme", "light"))   # R133 默认浅色 mac 风
-        self.resize(680, 640)
-        self.setMinimumSize(560, 460)              # R127：主面板支持八向缩放
-        self._edge_resizer = C.EdgeResizer(self, 560, 460)
+        self.pal = C.palette(settings.get("theme", "light"))
+        self._use_win11_dwm = G.supports_win11_dwm()
+        self._live_acrylic = False
+        self._screen_hooked = False
+        if self._use_win11_dwm:
+            # Win11 使用原生 DWM 硬件圆角与系统阴影，保留实底以维持 ClearType 100% 字体锐度
+            self.setAttribute(Qt.WA_NoSystemBackground, True)
+        else:
+            self.setAttribute(Qt.WA_TranslucentBackground, True)
+        # R335：方案 C 左右 Bento 物理分舱黄金尺寸（696 × 540，50/50 对称分舱 + 零纵滚）
+        self.setFixedSize(696, 540 if not LITE else 348)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self._edge_resizer = None
+        self._hero_cards = {}
+        self._card_by_meth = {}
+        self._nav_order = []
+        self._nav_cols = 4
+        self._tray_grid_meths = []
+        self._sys_row_meths = []
+        self._kbd_meth = None
+        self._popup_anim = None
+        self._tray_frames = []
+        self._bento_headers = []
         self.build_ui()
         self.setStyleSheet(self.qss())
+        self._sync_glass_backdrop()
+
+    def _gtok(self):
+        return G.tokens("dark" if self.pal is C.DARK else "light")
+
+    def _sync_glass_backdrop(self):
+        want = bool(self.S.get("liquid_glass", C.DEFAULTS.get("liquid_glass", True)))
+        is_dark = (self.pal is C.DARK)
+        if self._use_win11_dwm and not self.testAttribute(Qt.WA_TranslucentBackground):
+            self._live_acrylic = G.apply_win11_frame(self, dark=is_dark, enable_acrylic=want)
+        else:
+            self._live_acrylic = False
+        self.update()
+
+    def _refresh_dpr_assets(self, *_args):
+        dpr = max(1.0, self.devicePixelRatioF())
+        if hasattr(self, "_logo") and self._logo is not None:
+            pm = C.app_icon(round(36 * dpr))
+            pm.setDevicePixelRatio(dpr)
+            self._logo.setPixmap(pm)
+        if hasattr(self, "_storage_ic") and self._storage_ic is not None:
+            t = self._gtok()
+            self._storage_ic.setPixmap(icons.lucide("folder", t["tx3"], 14, dpr=dpr, sw=1.9))
+        for btn in self.findChildren(_HoverIconBtn):
+            btn.update()
+        self.update()
 
     # ---------- QSS ----------
     def qss(self):
-        p = self.pal
-        # R134 浅色卡片去硬边（用户点名「边缘紧紧挨在一起不符合标准」）：
-        # 描边退役，柔和投影托底（make_block/storageCard 处挂 QGraphicsDropShadowEffect）；
-        # R159 深色同退（用户点名「那些应用的外边框都去掉，保存位置那条也去掉」）：
-        # DARK line=rgba(255,255,255,20) 浅白线高分屏抗锯齿发虚，深色分区靠 card 14→hover 24
-        # 底色梯度（PLUGIN_QSS 无描边判例同族）；窗口壳 root 1px 边保留＝无边框窗边缘界定
-        # R145 暗色头部钮去描边（用户点名「右上角的图标，边框有点模糊」）——1px 半透明描边
-        # 抗锯齿发虚，与 R134/R141「深色悬浮条无描边」判例同根收敛；底色 14→18 微提撑形态、
-        # hover 24→28，深浅分区靠底色梯度不再靠描边。浅色保留 1px 细边（白钮浮灰底需要边界）
-        _dark = self.pal is C.DARK
-        ic_bg = "rgba(255,255,255,18)" if _dark else p['card']
-        ic_hv = "rgba(255,255,255,28)" if _dark else p['card_hover']
-        ic_bd = "none" if _dark else f"1px solid {p['line']}"
+        t = self._gtok()
         return f"""
-        QWidget {{ color:{p['tx']}; font-family:'Segoe UI Variable Text','Segoe UI','Microsoft YaHei UI'; }}
-        #root {{ background:{p['panel']}; border:1px solid {p['line']}; border-radius:10px; }}   /* R146 圆角收 mac 档（HIG 唯一裁决：窗 10/卡 10） */
-        #pillBtn {{ background:{p['card']}; color:{p['tx2']}; border:none; border-radius:10px;
-                    padding:6px 16px; font-size:13px; }}
-        #pillBtn:checked {{ background:{p['accent']}; color:#fff; font-weight:600; }}
-        #iconBtn {{ background:{ic_bg}; color:{p['tx2']}; border:{ic_bd}; border-radius:8px;
-                    padding:5px 8px; font-size:12.5px; }}
-        #iconBtn:hover {{ background:{ic_hv}; color:{p['tx']}; }}
+        QWidget {{ color:{t['tx']}; font-family:'Segoe UI','Microsoft YaHei UI'; }}
+        #root {{ background:transparent; border:none; border-radius:10px; }}
+        #iconBtn {{ background:transparent; border:none; padding:0px; }}
         QScrollArea {{ border:none; background:transparent; }}
         QScrollArea > QWidget {{ background:transparent; }}
-        #body {{ background:{p['panel_solid']}; border-radius:10px; }}   /* R136 灰底圆角；R146 收 10 */
-        #actBlock {{ background:{p['card']}; border:none; border-radius:10px; }}
-        #actBlock:hover {{ background:{p['card_hover']}; }}
-        #tile {{ background:{p['card']}; border:none; border-radius:10px; }}
-        #tile:hover {{ background:{p['card_hover']}; }}
+        #body {{ background:transparent; border-radius:10px; }}
+        #actBlock {{ background:transparent; border:none; border-radius:12px; }}
+        #tile {{ background:transparent; border:none; border-radius:10px; }}
         QLabel {{ background:transparent; }}
-        #nameLbl {{ font-size:12.5px; font-weight:600; color:{p['tx']}; }}
-        /* R131 辅助说明「发虚」根治：弱文本去 Segoe Variable（细字重小字号发虚）
-           回常规 Segoe UI + 色提一档（tx3→#8a93a6）+ 字号微升 */
-        #descLbl {{ font-size:11.5px; color:{p['tx2']};
+        #descLbl {{ font-size:11px; color:{t['tx3']};
                     font-family:'Segoe UI','Microsoft YaHei UI'; }}
-        #keyLbl {{ color:#8a93a6; font-size:11px;
-                   font-family:'Segoe UI','Microsoft YaHei UI'; }}
-        #footLbl {{ color:#8a93a6; font-size:11.5px;
+        #footLbl {{ color:{t['tx3']}; font-size:11px;
                     font-family:'Segoe UI','Microsoft YaHei UI'; }}
-        #emLbl {{ color:#fff; font-size:15px; font-weight:700; }}
-        #emLbl[lucide="true"] {{ background:transparent; }}   /* R133 lucide 图标块：着色在 pixmap */
-        #storageCard {{ background:{p['card']}; border:none; border-radius:{C.UI_RADIUS}px; }}
-        #storageChip {{ background:#0ea5e9; color:#fff; border-radius:5px; font-size:9px; font-weight:700; }}
-        #storagePath {{ font-size:11.5px; color:{p['tx2']};
+        #storageCard {{ background:transparent; border:none; border-radius:{C.UI_RADIUS}px; }}
+        #storagePath {{ font-size:12px; color:{t['tx2']};
                         font-family:'Segoe UI','Microsoft YaHei UI'; }}
-        #storageSetup {{ background:{C.UI_ACCENT}; color:#fff; border:2px solid transparent; border-radius:6px;
-                           padding:3px 10px; font-size:11px; }}
-        #storageSetup:hover {{ background:{p['accent2']}; }}
-        #storageSetup:focus {{ border:2px solid {p['tx']}; }}
-        #storageOpen {{ background:transparent; color:{p['accent2']}; border:none;
-                          border-radius:6px; padding:3px 8px; font-size:11px; }}
-        #storageOpen:hover, #storageOpen:focus {{ background:{p['card_hover']}; }}
+        #storageSetup {{ background:transparent; color:{t['accent']}; border:none; border-radius:6px;
+                           padding:2px 7px; font-size:12px; font-weight:600; }}
+        #storageSetup:hover {{ background:{t['accent_soft_css']}; }}
+        #storageOpen {{ background:transparent; color:{t['accent']}; border:none;
+                          border-radius:6px; padding:2px 7px; font-size:12px; font-weight:600; }}
+        #storageOpen:hover, #storageOpen:focus {{ background:{t['accent_soft_css']}; }}
         #storageError {{ color:#ef4444; font-size:11px; }}
+        {G.tooltip_qss(t['name'])}
         """
 
     def build_ui(self):
@@ -172,70 +840,82 @@ class Panel(QWidget):
         root.setObjectName("root")
         outer.addWidget(root)
         lay = QVBoxLayout(root)
-        lay.setContentsMargins(16, 14, 16, 12)
-        lay.setSpacing(10)
+        lay.setContentsMargins(20, 16, 20, 14)
+        lay.setSpacing(12)
 
         # 头部
         head = QHBoxLayout()
-        self._logo = QLabel()                # 头部品牌标：与托盘/任务栏同一程序化图标源
-        _logo_dpr = self.devicePixelRatioF()      # R140：按屏 DPR 物理渲染（用户点名「左上角不太精致」——
-        _logo_pm = C.app_icon(round(34 * _logo_dpr))   # 34px 逻辑图在 125%/150% 屏被拉伸发糊是主凶）
-        _logo_pm.setDevicePixelRatio(_logo_dpr)
-        self._logo.setPixmap(_logo_pm)
-        self._logo.setFixedSize(34, 34)
+        head.setSpacing(10)
+        self._logo = QLabel()
+        self._logo.setFixedSize(36, 36)
         self._logo.setAlignment(Qt.AlignCenter)
+        brand_col = QVBoxLayout()
+        brand_col.setSpacing(0)
         title = QLabel("简截")
-        title.setStyleSheet("font-size:16px;font-weight:800;")
-        title.setAttribute(Qt.WA_TransparentForMouseEvents)   # R127 穿透：标题区可拖拽窗口
+        title.setStyleSheet("font-size:16px;font-weight:700;")
+        title.setAttribute(Qt.WA_TransparentForMouseEvents)
         ver = QLabel("JianJie for Windows")
         ver.setObjectName("descLbl")
-        ver.setAttribute(Qt.WA_TransparentForMouseEvents)     # R127 同上
+        ver.setAttribute(Qt.WA_TransparentForMouseEvents)
+        brand_col.addWidget(title)
+        brand_col.addWidget(ver)
         head.addWidget(self._logo)
-        head.addSpacing(4)
-        head.addWidget(title)
-        head.addWidget(ver)
+        head.addLayout(brand_col)
         head.addStretch()
-        settings = _HoverIconBtn("settings", 16, sw=2.0, pal=self.pal)
+
+        settings = _HoverIconBtn("settings", 16, sw=1.85, pal=self.pal)
         settings.setObjectName("iconBtn")
-        settings.setIconSize(QSize(16, 16))
-        settings.setToolTip("快捷键、提示位置、开机自启动与截图指针")
+        settings.setToolTip("设置（快捷键、透明玻璃、提示位置、自启动与指针）")
         settings.setAccessibleName("设置")
-        settings.setCursor(Qt.PointingHandCursor)
         settings.clicked.connect(lambda: self.fire("settings", ""))
         head.addWidget(settings)
-        gear = _HoverIconBtn("sun-moon", 15, sw=2.4, pal=self.pal)  # R145 同上
+
+        gear = _HoverIconBtn("moon", 16, sw=1.85, pal=self.pal, alt_name="sun")
         gear.setObjectName("iconBtn")
-        gear.setIconSize(QSize(15, 15))
-        gear.setToolTip("切换明暗主题")
+        gear.setToolTip("切换液态玻璃（浅） / 烟熏曜石（暗）")
         gear.clicked.connect(self.toggle_theme_placeholder)
         head.addWidget(gear)
-        closeb = _HoverIconBtn("x", 18, sw=2.4, pal=self.pal)   # R137：叉 15→18 补偿（lucide x 天然 bbox 仅 50%，与键盘/主题钮视觉拉齐）；R145 sw 2.4
+
+        closeb = _HoverIconBtn("x", 16, sw=1.9, pal=self.pal, danger=True)
         closeb.setObjectName("iconBtn")
-        closeb.setIconSize(QSize(18, 18))
         closeb.setToolTip("关闭面板（托盘图标仍在）")
         closeb.clicked.connect(self.hide)
         head.addWidget(closeb)
         lay.addLayout(head)
 
-        # R116 存放条：单行紧凑（芯片＋名目＋路径＋打开/更改），分类明细收进 tooltip；
-        # 错误行是瞬时的第二行，仅在设置/读取失败时出现
+        # 主体区（极简三段整齐秩序）
+        self.scroll = QScrollArea()
+        self.scroll.setFocusPolicy(Qt.NoFocus)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        body = QWidget()
+        body.setObjectName("body")
+        self.body_lay = QVBoxLayout(body)
+        self.body_lay.setContentsMargins(0, 2, 0, 0)
+        self.body_lay.setSpacing(12)
+        self.scroll.setWidget(body)
+        lay.addWidget(self.scroll, 1)
+
+        # 极简底栏
+        self._foot_div = QFrame()
+        self._foot_div.setFixedHeight(1)
+        lay.addWidget(self._foot_div)
+
         self.storage_card = QFrame()
         self.storage_card.setObjectName("storageCard")
-        self._soft_shadow(self.storage_card)      # R134 浅色柔影（深色主题内部跳过）
         box = QVBoxLayout(self.storage_card)
-        box.setContentsMargins(10, 6, 10, 6)
-        box.setSpacing(4)
+        box.setContentsMargins(2, 0, 2, 0)
+        box.setSpacing(3)
         row = QHBoxLayout()
-        row.setSpacing(8)
-        chip = QLabel()
-        chip.setObjectName("storageChip")
-        chip.setFixedSize(16, 16)
-        chip.setAlignment(Qt.AlignCenter)
-        chip.setPixmap(icons.lucide("folder", "#ffffff", 10, sw=2.4))   # R133 lucide 替单字
-        chip.setToolTip("截图、录屏、任务、索引与互传文件的存储位置")
-        row.addWidget(chip)
+        row.setSpacing(6)
+        self._storage_ic = QLabel()
+        self._storage_ic.setFixedSize(16, 16)
+        self._storage_ic.setAlignment(Qt.AlignCenter)
+        self._storage_ic.setToolTip("截图、录屏、任务、索引与互传文件的存储位置")
+        row.addWidget(self._storage_ic)
         self.storage_title = QLabel("存放位置")
         self.storage_title.setObjectName("descLbl")
+        self.storage_title.hide()
         row.addWidget(self.storage_title)
         self.storage_value = QLabel()
         self.storage_value.setObjectName("storagePath")
@@ -245,16 +925,24 @@ class Panel(QWidget):
         row.addWidget(self.storage_value, 1)
         self.storage_open = QPushButton("打开")
         self.storage_open.setObjectName("storageOpen")
+        self.storage_open.setFocusPolicy(Qt.NoFocus)
         self.storage_open.setCursor(Qt.PointingHandCursor)
         self.storage_open.setAccessibleName("打开存放目录")
         self.storage_open.clicked.connect(lambda: self.fire("open_save_dir", "root"))
         row.addWidget(self.storage_open)
-        self.storage_setup = QPushButton("设置")
+        self.storage_setup = QPushButton("更改")
         self.storage_setup.setObjectName("storageSetup")
+        self.storage_setup.setFocusPolicy(Qt.NoFocus)
         self.storage_setup.setCursor(Qt.PointingHandCursor)
         self.storage_setup.clicked.connect(lambda: self.fire("save_dir", ""))
         row.addWidget(self.storage_setup)
+        self._ver_lbl = QLabel(f"v{C.APP_VERSION}")
+        self._ver_lbl.setObjectName("footLbl")
+        self._ver_lbl.setAttribute(Qt.WA_TransparentForMouseEvents)
+        row.addSpacing(8)
+        row.addWidget(self._ver_lbl)
         box.addLayout(row)
+
         self.storage_error = QLabel()
         self.storage_error.setObjectName("storageError")
         self.storage_error.setTextFormat(Qt.PlainText)
@@ -263,37 +951,37 @@ class Panel(QWidget):
         box.addWidget(self.storage_error)
         lay.addWidget(self.storage_card)
 
-        # 主体滚动区（body 显式底色，防止 viewport 透出黑色）
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)   # 动作网格不得横向滚动
-        body = QWidget()
-        body.setObjectName("body")
-        self.body_lay = QVBoxLayout(body)
-        self.body_lay.setContentsMargins(6, 4, 6, 6)   # R134：柔影需要呼吸边距（原 2px 会裁影）
-        self.body_lay.setSpacing(6)
-        self.scroll.setWidget(body)
-        lay.addWidget(self.scroll, 1)
-
-        # 底部
-        foot = QHBoxLayout()
-        hk = self.S.get("hotkey_panel", "Ctrl+Alt+Space")
-        f = QLabel(f"呼出 {hk} · Esc 隐藏面板")   # R97：搜索框已去（一屏看全），提示同步
-        f.setObjectName("footLbl")
-        f.setAttribute(Qt.WA_TransparentForMouseEvents)       # R127 底部也可拖窗
-        foot.addWidget(f)
-        foot.addStretch()
-        v = QLabel("v" + C.APP_VERSION)
-        v.setObjectName("footLbl")
-        v.setAttribute(Qt.WA_TransparentForMouseEvents)
-        foot.addWidget(v)
-        lay.addLayout(foot)
-
-        self.rows = []          # (block, name, desc)
+        self.rows = []
+        self._tray_frame = None
+        self._refresh_dpr_assets()
+        self._sync_footer_chrome()
         self.refresh()
 
-    # ---------- 渲染 ----------
-    COLS = 3                     # 块状网格列数：一屏多列，减少滚动
+    def _sync_footer_chrome(self):
+        t = self._gtok()
+        self._foot_div.setStyleSheet(f"background:{t['div_css']};")
+        dpr = max(1.0, self.devicePixelRatioF())
+        self._storage_ic.setPixmap(icons.lucide("folder", t["tx3"], 14, dpr=dpr, sw=1.9))
+        if getattr(self, "_tray_frame", None) is not None:
+            self._tray_frame.update()
+        for tf in getattr(self, "_tray_frames", ()):
+            tf.update()
+        for hdr in getattr(self, "_bento_headers", ()):
+            hdr.update()
+
+    def _hero_shortcut(self, meth):
+        hk = self.S.get("hotkeys", {})
+        if isinstance(hk, dict):
+            hk_key = {"shot": "shot", "long": "longshot", "rec": "rec"}.get(meth)
+            if hk_key and hk.get(hk_key):
+                return hk[hk_key]
+        key_map = {"shot": "hotkey_shot", "long": "hotkey_long", "rec": "hotkey_rec"}
+        k = key_map.get(meth)
+        return self.S.get(k, C.DEFAULTS.get(k, "")) if k else ""
+
+    def refresh_hotkeys(self):
+        for meth, card in self._hero_cards.items():
+            card.set_shortcut(self._hero_shortcut(meth))
 
     def refresh(self):
         while self.body_lay.count():
@@ -302,81 +990,173 @@ class Panel(QWidget):
             if w:
                 w.deleteLater()
         self.rows = []
-        holder = QWidget()
-        grid = QGridLayout(holder)
-        grid.setContentsMargins(0, 4, 0, 4)
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(8)
-        cur_group = None
-        r = c = 0
-        for g, name, glyph, bg, desc, hk, meth in ACTIONS:
-            if g != cur_group:
-                cur_group = g
-                if c:                     # 上一组末行未满：先换行，组标题独占一行
-                    r += 1
-                    c = 0
-                gl = QLabel(g)
-                gl.setStyleSheet(f"color:{self.pal['tx3']};font-size:11px;padding:2px 2px 0 2px;")
-                grid.addWidget(gl, r, 0, 1, self.COLS)
-                r += 1
-            b = self.make_block(name, glyph, bg, desc, hk, meth)
-            grid.addWidget(b, r, c)
-            self.rows.append((b, name, desc))
-            c += 1
-            if c >= self.COLS:
-                r += 1
-                c = 0
-        self.body_lay.addWidget(holder)
-        self.body_lay.addStretch()
+        self._hero_cards = {}
+        self._card_by_meth = {}
+        self._nav_order = []
+        self._tray_grid_meths = []
+        self._sys_row_meths = []
+        self._kbd_meth = None
+        self._tray_frame = None
+        self._tray_frames = []
+        self._bento_headers = []
+        self._nav_cols = 4
+        by_meth = {a[6]: a for a in ACTIONS}
+
+        # 第一层：1 大宝石蓝（区域截图）+ 2 横立体双联（长截图 / 录屏）
+        hero_holder = QWidget()
+        hero_row = QHBoxLayout(hero_holder)
+        hero_row.setContentsMargins(0, 0, 0, 0)
+        hero_row.setSpacing(10)
+
+        shot_item = by_meth.get("shot")
+        if shot_item:
+            _g, name, _gl, bg, desc, _hk, m = shot_item
+            big = _HeroCaptureBig(self, name, m, bg, desc, self._hero_shortcut(m))
+            big.fire = lambda mm=m, aa=name: self.fire(mm, aa)
+            hero_row.addWidget(big, 23)
+            self._hero_cards[m] = big
+            self._card_by_meth[m] = big
+            self._nav_order.append(m)
+            self.rows.append((big, name, desc))
+
+        right_meths = [m for m in ("long", "rec") if m in by_meth]
+        if right_meths:
+            stack_holder = QWidget()
+            stack = QVBoxLayout(stack_holder)
+            stack.setContentsMargins(0, 0, 0, 0)
+            stack.setSpacing(10)
+            for m in right_meths:
+                _g, name, _gl, bg, desc, _hk, mm = by_meth[m]
+                card = _HeroCaptureWide(self, name, mm, bg, desc, self._hero_shortcut(mm))
+                card.fire = lambda m0=mm, a0=name: self.fire(m0, a0)
+                stack.addWidget(card)
+                self._hero_cards[mm] = card
+                self._card_by_meth[mm] = card
+                self._nav_order.append(mm)
+                self.rows.append((card, name, desc))
+            if len(right_meths) == 1:
+                stack.addStretch(1)
+            hero_row.addWidget(stack_holder, 20)
+        self.body_lay.addWidget(hero_holder)
+
+        # 第二层：R335 方案 C 左右 Bento 物理分舱（左：图像与媒体 2×3 | 右上：多端互联 2×1 | 右下：桌面效率 2×2）
+        media_items = [by_meth[m] for m in _BENTO_MEDIA_METHS if m in by_meth]
+        connect_items = [by_meth[m] for m in _BENTO_CONNECT_METHS if m in by_meth]
+        work_items = [by_meth[m] for m in _BENTO_WORK_METHS if m in by_meth]
+
+        def _make_bento_box(title, items, cols, tile_h, vgap, dot_l, dot_d):
+            box = _RecessedTrayFrame(self)
+            self._tray_frames.append(box)
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(10, 8, 10, 9)
+            bl.setSpacing(6)
+            hdr = _BentoSectionHeader(self, title, f"{len(items)} 项", dot_hex=dot_l, dark_dot_hex=dot_d)
+            self._bento_headers.append(hdr)
+            bl.addWidget(hdr)
+            grid = QGridLayout()
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setHorizontalSpacing(8)
+            grid.setVerticalSpacing(vgap)
+            for idx, (_g, name, _gl, bg, desc, hk, m) in enumerate(items):
+                tile = _SculptedToolTile(self, name, m, bg, desc, hk, height=tile_h)
+                tile.fire = lambda mm=m, aa=name: self.fire(mm, aa)
+                grid.addWidget(tile, idx // cols, idx % cols)
+                self._card_by_meth[m] = tile
+                self.rows.append((tile, name, desc))
+            bl.addLayout(grid)
+            return box
+
+        if media_items and (connect_items or work_items):
+            bento_holder = QWidget()
+            bento_row = QHBoxLayout(bento_holder)
+            bento_row.setContentsMargins(0, 0, 0, 0)
+            bento_row.setSpacing(10)
+
+            # 左舱：图像与媒体（2×3，总高 17+16+6+54×3+12×2 = 225px，与右舱严格上下齐平）
+            left_box = _make_bento_box("图像与媒体", media_items, 2, tile_h=54, vgap=12,
+                                       dot_l="#4f46e5", dot_d="#818cf8")
+            self._tray_frame = left_box
+            bento_row.addWidget(left_box, 1)
+
+            # 右舱上下两块：多端互联（84px）+ 10px 缝 + 桌面效率（131px）= 225px
+            right_holder = QWidget()
+            right_col = QVBoxLayout(right_holder)
+            right_col.setContentsMargins(0, 0, 0, 0)
+            right_col.setSpacing(10)
+            if connect_items:
+                right_col.addWidget(_make_bento_box("多端互联", connect_items, 2, tile_h=45, vgap=8,
+                                                    dot_l="#2563eb", dot_d="#60a5fa"))
+            if work_items:
+                right_col.addWidget(_make_bento_box("桌面效率", work_items, 2, tile_h=42, vgap=8,
+                                                    dot_l="#059669", dot_d="#34d399"))
+            bento_row.addWidget(right_holder, 1)
+            self.body_lay.addWidget(bento_holder)
+
+            # 按视觉 4×3 空间矩阵写入键盘导航顺序（保证 ←/→ 跨舱丝滑、↓ 直达底部 4 系统键）
+            self._nav_cols = 4
+            row_matrix = (
+                ("screenshot_history", "clip", "phone_receive", "iphone_mirror"),
+                ("colorpick", "ocr", "fsearch", "note"),
+                ("imgedit", "trim", "pomodoro", "calendar"),
+            )
+            for row_meths in row_matrix:
+                for m in row_meths:
+                    if m in self._card_by_meth:
+                        self._tray_grid_meths.append(m)
+                        self._nav_order.append(m)
+        else:
+            # Lite 精简模式回退：单托盘容纳剩余项
+            tray_items = [by_meth[m] for m in _TRAY_METHS if m in by_meth]
+            if tray_items:
+                self._nav_cols = self.COLS
+                tray = _RecessedTrayFrame(self)
+                self._tray_frame = tray
+                self._tray_frames.append(tray)
+                grid = QGridLayout(tray)
+                grid.setContentsMargins(10, 10, 10, 10)
+                grid.setHorizontalSpacing(9)
+                grid.setVerticalSpacing(9)
+                for idx, (_g, name, _gl, bg, desc, hk, m) in enumerate(tray_items):
+                    tile = _SculptedToolTile(self, name, m, bg, desc, hk, height=48)
+                    tile.fire = lambda mm=m, aa=name: self.fire(mm, aa)
+                    grid.addWidget(tile, idx // self.COLS, idx % self.COLS)
+                    self._card_by_meth[m] = tile
+                    self._tray_grid_meths.append(m)
+                    self._nav_order.append(m)
+                    self.rows.append((tile, name, desc))
+                self.body_lay.addWidget(tray)
+
+        # 第三层：轻盈单行 4 枚等宽哑光系统键
+        used = set(_HERO_METHS) | set(_TRAY_METHS)
+        sys_items = [by_meth[m] for m in _SYS_METHS if m in by_meth]
+        for a in ACTIONS:
+            if a[6] not in used and a[6] not in _SYS_METHS:
+                sys_items.append(a)
+        if sys_items:
+            sys_holder = QWidget()
+            srow = QHBoxLayout(sys_holder)
+            srow.setContentsMargins(0, 0, 0, 0)
+            srow.setSpacing(9)
+            for _g, name, _gl, bg, desc, hk, m in sys_items:
+                key = _SystemMatteKey(self, name, m, bg, desc, hk)
+                key.fire = lambda mm=m, aa=name: self.fire(mm, aa)
+                srow.addWidget(key, 1)
+                self._card_by_meth[m] = key
+                self._sys_row_meths.append(m)
+                self._nav_order.append(m)
+                self.rows.append((key, name, desc))
+            self.body_lay.addWidget(sys_holder)
+
+        self.body_lay.addStretch(1)
+        self._sync_footer_chrome()
 
     def _soft_shadow(self, w):
-        """R134 mac 浅卡：硬边描边退役，柔和投影托底（blur 12 / y+2 / 8% 黑——边缘不再「紧紧挨在一起）。"""
-        if self.pal is not C.LIGHT:
-            return
-        se = QGraphicsDropShadowEffect(w)
-        se.setBlurRadius(12)
-        se.setOffset(0, 2)
-        se.setColor(QColor(30, 32, 44, 20))
-        w.setGraphicsEffect(se)
-
-    def make_block(self, name, glyph, bg, desc, hk, meth):
-        b = QFrame()
-        b.setObjectName("actBlock")
-        self._soft_shadow(b)                      # R134 浅色柔影
-        b.setCursor(Qt.PointingHandCursor)
-        b.setToolTip(f"{name}（{desc}）" + (f" · 直达 {hk}" if hk else ""))
-        lay = QHBoxLayout(b)
-        lay.setContentsMargins(9, 8, 10, 8)
-        lay.setSpacing(9)
-        em = QLabel()
-        em.setObjectName("emLbl")
-        em.setProperty("lucide", "true")          # R133：取消 #emLbl 白字规则（图标非文字）
-        em.setFixedSize(30, 30)
-        em.setAlignment(Qt.AlignCenter)
-        _c = QColor(bg)                           # mac/iOS 范式：主题色 12% 淡底 + 同色 lucide glyph
-        em.setStyleSheet(f"background:rgba({_c.red()},{_c.green()},{_c.blue()},30);border-radius:8px;")
-        em.setPixmap(icons.lucide(ACT_LUCIDE.get(meth, "scissors"), bg, 15))
-        col = QVBoxLayout()
-        col.setSpacing(0)
-        n = QLabel(name)
-        n.setObjectName("nameLbl")
-        d = QLabel(desc)
-        d.setObjectName("descLbl")
-        for lbl in (n, d):                # 文本不参与最小宽度：三列始终等宽，杜绝横向溢出
-            lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        col.addWidget(n)
-        col.addWidget(d)
-        lay.addWidget(em)
-        lay.addLayout(col, 1)
-        b.fire = lambda m=meth, a=name: self.fire(m, a)
-        b.mousePressEvent = lambda ev, w=b: w.fire() if ev.button() == Qt.LeftButton else None
-        return b
+        return
 
     def fire(self, meth, arg):
         self.actionTriggered.emit(meth, arg)
 
     def toggle_theme_placeholder(self):
-        # 设置页精简：主题切换直接生效
         self.fire("theme", "")
 
     def refresh_storage(self):
@@ -385,11 +1165,13 @@ class Panel(QWidget):
             self.S["save_dir"] = configured
             if ready:
                 self.storage_title.setText("存放位置")
-                self.storage_setup.setText("更改位置")
+                self.storage_title.hide()
+                self.storage_setup.setText("更改")
                 self._storage_text = configured
                 self._storage_state = "ready"
             else:
                 self.storage_title.setText("先设置存放位置")
+                self.storage_title.show()
                 self.storage_setup.setText("设置")
                 self._storage_text = ("原位置不可用，请更改" if configured
                                       else self._storage_paths["pictures"])
@@ -400,7 +1182,6 @@ class Panel(QWidget):
             self.show_storage_error("无法读取保存目录：" + str(e))
 
     def _render_storage_paths(self):
-        """R116：单行中间省略 + tooltip 全量明细（每类一行）；宽度变化/主题切换时重刷。"""
         kinds = [("pictures", "截图 / 长截图 / GIF / 录屏"),
                  ("data", "任务 / 设置 / 文件索引"), ("receive", "收到的互传文件")]
         detail = "\n".join(f"{text}：{self._storage_paths.get(kind, '')}" for kind, text in kinds)
@@ -408,8 +1189,9 @@ class Panel(QWidget):
         v.setText(v.fontMetrics().elidedText(self._storage_text, Qt.ElideMiddle, max(80, v.width())))
         v.setToolTip(detail)
         v.setAccessibleDescription(detail)
-        color = {"ready": "", "unset": self.pal["tx3"], "broken": "#ef4444"}[self._storage_state]
-        v.setStyleSheet(f"color:{color};" if color else "")
+        t = self._gtok()
+        color = {"ready": t["tx2"], "unset": t["tx3"], "broken": "#ef4444"}[self._storage_state]
+        v.setStyleSheet(f"QLabel#storagePath{{color:{color};font-size:12px;background:transparent;}}")
 
     def show_storage_error(self, message):
         self.storage_error.setText(message)
@@ -419,9 +1201,180 @@ class Panel(QWidget):
         super().resizeEvent(ev)
         self._render_storage_paths()
 
+    # ---------- R330 键盘空间导航（方向键 / Tab / Enter / Esc） ----------
+    def _set_kbd_focus(self, meth):
+        if meth is not None and meth not in self._card_by_meth:
+            meth = None
+        if self._kbd_meth == meth:
+            return
+        old = self._card_by_meth.get(self._kbd_meth)
+        if old is not None and hasattr(old, "set_kbd_focused"):
+            old.set_kbd_focused(False)
+        self._kbd_meth = meth
+        cur = self._card_by_meth.get(meth)
+        if cur is not None and hasattr(cur, "set_kbd_focused"):
+            cur.set_kbd_focused(True)
+
+    def _clear_kbd_on_mouse(self):
+        if self._kbd_meth is not None:
+            self._set_kbd_focus(None)
+
+    def _kbd_step(self, delta):
+        if not self._nav_order:
+            return
+        if self._kbd_meth not in self._nav_order:
+            self._set_kbd_focus(self._nav_order[0 if delta > 0 else -1])
+            return
+        idx = self._nav_order.index(self._kbd_meth)
+        self._set_kbd_focus(self._nav_order[(idx + delta) % len(self._nav_order)])
+
+    def _kbd_move(self, key):
+        if not self._nav_order:
+            return
+        cur = self._kbd_meth
+        if cur is None:
+            self._set_kbd_focus(self._nav_order[0])
+            return
+
+        cols = getattr(self, "_nav_cols", self.COLS)
+        tray = self._tray_grid_meths
+        sysr = self._sys_row_meths
+        tray_rows = (len(tray) + cols - 1) // cols if tray else 0
+
+        # 1. 第一层：捕获核心（左 shot | 右上 long / 右下 rec）
+        if cur == "shot":
+            if key == Qt.Key_Right:
+                nxt = "long" if "long" in self._card_by_meth else ("rec" if "rec" in self._card_by_meth else None)
+                if nxt:
+                    self._set_kbd_focus(nxt)
+            elif key == Qt.Key_Down:
+                if tray:
+                    self._set_kbd_focus(tray[0])
+                elif sysr:
+                    self._set_kbd_focus(sysr[0])
+            return
+        if cur == "long":
+            if key == Qt.Key_Left and "shot" in self._card_by_meth:
+                self._set_kbd_focus("shot")
+            elif key == Qt.Key_Down:
+                if "rec" in self._card_by_meth:
+                    self._set_kbd_focus("rec")
+                elif tray:
+                    self._set_kbd_focus(tray[min(cols - 1, len(tray) - 1)])
+                elif sysr:
+                    self._set_kbd_focus(sysr[-1])
+            return
+        if cur == "rec":
+            if key == Qt.Key_Left and "shot" in self._card_by_meth:
+                self._set_kbd_focus("shot")
+            elif key == Qt.Key_Up and "long" in self._card_by_meth:
+                self._set_kbd_focus("long")
+            elif key == Qt.Key_Down:
+                if tray:
+                    self._set_kbd_focus(tray[min(2 if cols >= 4 else 1, len(tray) - 1)])
+                elif sysr:
+                    self._set_kbd_focus(sysr[min(2, len(sysr) - 1)])
+            return
+
+        # 2. 第二层：4×3 左右 Bento 分舱工具网格
+        if cur in tray:
+            idx = tray.index(cur)
+            r, c = divmod(idx, cols)
+            if key == Qt.Key_Left and c > 0:
+                self._set_kbd_focus(tray[idx - 1])
+            elif key == Qt.Key_Right and c + 1 < cols and idx + 1 < len(tray):
+                self._set_kbd_focus(tray[idx + 1])
+            elif key == Qt.Key_Up:
+                if r > 0:
+                    self._set_kbd_focus(tray[idx - cols])
+                else:
+                    left_half = (c < 2) if cols >= 4 else (c == 0)
+                    if left_half and "shot" in self._card_by_meth:
+                        self._set_kbd_focus("shot")
+                    elif "rec" in self._card_by_meth:
+                        self._set_kbd_focus("rec")
+                    elif "long" in self._card_by_meth:
+                        self._set_kbd_focus("long")
+                    elif "shot" in self._card_by_meth:
+                        self._set_kbd_focus("shot")
+            elif key == Qt.Key_Down:
+                if idx + cols < len(tray):
+                    self._set_kbd_focus(tray[idx + cols])
+                elif sysr:
+                    sc = round(c * (len(sysr) - 1) / max(1, cols - 1))
+                    self._set_kbd_focus(sysr[min(sc, len(sysr) - 1)])
+            return
+
+        # 3. 第三层：底部 4 枚系统条
+        if cur in sysr:
+            sc = sysr.index(cur)
+            if key == Qt.Key_Left and sc > 0:
+                self._set_kbd_focus(sysr[sc - 1])
+            elif key == Qt.Key_Right and sc + 1 < len(sysr):
+                self._set_kbd_focus(sysr[sc + 1])
+            elif key == Qt.Key_Up:
+                if tray:
+                    last_row_start = (tray_rows - 1) * cols
+                    tc = round(sc * (cols - 1) / max(1, len(sysr) - 1))
+                    self._set_kbd_focus(tray[min(last_row_start + tc, len(tray) - 1)])
+                elif sc == 0 and "shot" in self._card_by_meth:
+                    self._set_kbd_focus("shot")
+                elif "rec" in self._card_by_meth:
+                    self._set_kbd_focus("rec")
+
+    def _stop_popup_anim(self):
+        if self._popup_anim is not None:
+            try:
+                self._popup_anim.stop()
+            except Exception:
+                pass
+            self._popup_anim = None
+        if self.windowOpacity() < 0.999:
+            self.setWindowOpacity(1.0)
+
+    def _play_popup_anim(self, target_pos):
+        self._stop_popup_anim()
+        if QGuiApplication.platformName() == "offscreen":
+            self.move(target_pos)
+            self.setWindowOpacity(1.0)
+            return
+        start_pos = QPoint(target_pos.x(), target_pos.y() + 6)
+        self.move(start_pos)
+        self.setWindowOpacity(0.0)
+        grp = QParallelAnimationGroup(self)
+        a_op = QPropertyAnimation(self, b"windowOpacity", grp)
+        a_op.setDuration(140)
+        a_op.setStartValue(0.0)
+        a_op.setEndValue(1.0)
+        a_op.setEasingCurve(QEasingCurve.OutCubic)
+        a_pos = QPropertyAnimation(self, b"pos", grp)
+        a_pos.setDuration(140)
+        a_pos.setStartValue(start_pos)
+        a_pos.setEndValue(target_pos)
+        a_pos.setEasingCurve(QEasingCurve.OutCubic)
+        grp.addAnimation(a_op)
+        grp.addAnimation(a_pos)
+
+        def _done():
+            self._popup_anim = None
+            self.setWindowOpacity(1.0)
+            self._sync_glass_backdrop()
+
+        grp.finished.connect(_done)
+        self._popup_anim = grp
+        grp.start()
+
+    def focusNextPrevChild(self, nxt):
+        self._kbd_step(1 if nxt else -1)
+        return True
+
     # ---------- 定位与拖动 ----------
     def popup(self):
+        was_hidden = not self.isVisible()
+        self._stop_popup_anim()
+        self._set_kbd_focus(None)
         self.setAttribute(Qt.WA_DontShowOnScreen, False)
+        target_pos = self.pos()
         try:
             scr = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
             if scr is not None:
@@ -430,38 +1383,50 @@ class Panel(QWidget):
                 if isinstance(pos, (list, tuple)) and len(pos) == 2:
                     x = max(g.left() + 8, min(int(pos[0]), g.right() - self.width() - 8))
                     y = max(g.top() + 8, min(int(pos[1]), g.bottom() - self.height() - 8))
-                    self.move(x, y)
+                    target_pos = QPoint(x, y)
                 else:
-                    self.move(g.center().x() - self.width() // 2,
-                              g.center().y() - self.height() // 2)
+                    target_pos = QPoint(g.center().x() - self.width() // 2,
+                                        g.center().y() - self.height() // 2)
+                self.move(target_pos)
         except Exception:
             pass
+        if was_hidden and QGuiApplication.platformName() != "offscreen":
+            self.setWindowOpacity(0.0)
         self.showNormal()
+        self._sync_glass_backdrop()
+        self._refresh_dpr_assets()
+        self.refresh_hotkeys()
+        if was_hidden:
+            self._play_popup_anim(target_pos)
         self.raise_()
         self.activateWindow()
+        self.setFocus(Qt.ActiveWindowFocusReason)
         try:
             self.refresh_storage()
         except Exception:
             pass
-        try:                     # Windows 前台锁：自启后首次呼出可能被压在别的窗口后面
+        try:
             ctypes.windll.user32.SetForegroundWindow(ctypes.c_void_p(int(self.winId())))
         except Exception:
             pass
 
     def prewarm(self):
-        """启动预热：首点慢的根因是首次 show 才付的原生窗创建/DWM 分层/字体引擎开销。
-        WA_DontShowOnScreen 屏外走完 show 管线（polish/QSS/布局），winId() 强制建原生窗，
-        之后 popup() 只是复用既有窗口映射上屏，托盘首点即开。不抢焦点、不上屏。"""
         if self.isVisible():
             return
         self.setAttribute(Qt.WA_DontShowOnScreen, True)
         self.show()
-        self.winId()                     # 强制创建原生平台窗口（show 管线不含显式建窗）
+        self.winId()
         self.hide()
         self.setAttribute(Qt.WA_DontShowOnScreen, False)
 
+    def hideEvent(self, ev):
+        self._stop_popup_anim()
+        self._set_kbd_focus(None)
+        super().hideEvent(ev)
+
     def mousePressEvent(self, ev):
         if ev.button() == Qt.LeftButton:
+            self._stop_popup_anim()
             self._drag_off = ev.globalPosition().toPoint() - self.frameGeometry().topLeft()
         super().mousePressEvent(ev)
 
@@ -479,16 +1444,52 @@ class Panel(QWidget):
         super().mouseReleaseEvent(ev)
 
     def keyPressEvent(self, ev):
-        if ev.key() == Qt.Key_Escape:
+        k = ev.key()
+        if k == Qt.Key_Escape:
             self.hide()
+            ev.accept()
+            return
+        if k in (Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right):
+            self._kbd_move(k)
+            ev.accept()
+            return
+        if k == Qt.Key_Tab:
+            self._kbd_step(1)
+            ev.accept()
+            return
+        if k == Qt.Key_Backtab:
+            self._kbd_step(-1)
+            ev.accept()
+            return
+        if k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            target = self._card_by_meth.get(self._kbd_meth)
+            if target is not None and hasattr(target, "fire"):
+                target.fire()
+                ev.accept()
+                return
         super().keyPressEvent(ev)
 
     def showEvent(self, ev):
         super().showEvent(ev)
-        C.wire_screen_adaptive(self, 560, 460)     # R127 主面板跨屏自适应（同任务清单）
+        C.wire_screen_adaptive(self, 600, 512 if not LITE else 310)
+        wh = self.windowHandle()
+        if wh is not None and not self._screen_hooked:
+            self._screen_hooked = True
+            try:
+                wh.screenChanged.connect(self._refresh_dpr_assets)
+            except Exception:
+                pass
+        self._sync_glass_backdrop()
+        self._refresh_dpr_assets()
 
     def paintEvent(self, ev):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.fillRect(self.rect(), QColor(0, 0, 0, 0))
+        p.setRenderHint(QPainter.Antialiasing, True)
+        theme = "dark" if self.pal is C.DARK else "light"
+        G.paint_optical_shell(
+            p, self.rect(), 12,
+            theme=theme, live_acrylic=self._live_acrylic,
+            dpr=self.devicePixelRatioF(),
+            clip_round=self.testAttribute(Qt.WA_TranslucentBackground),
+        )
         p.end()

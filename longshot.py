@@ -517,9 +517,10 @@ class LongShotBar(QWidget):
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setWindowIcon(QIcon(C.app_icon()))
         self.setStyleSheet(
-            "QWidget{background:rgba(16,18,28,235);border:none;border-radius:10px;}"   # R134：白色描边退役；R146 圆角收 mac 档
-            "QLabel{color:#dfe4ef;font-size:12.5px;background:transparent;border:none;}"
-            "QLabel#dim{color:#8b93a7;font-size:12px;background:transparent;border:none;}")
+            "QWidget{background:rgba(20,22,28,238);border:none;border-radius:10px;"
+            "font-family:'Segoe UI','Microsoft YaHei UI';}"
+            "QLabel{color:#f4f6fa;font-size:12.5px;background:transparent;border:none;}"
+            "QLabel#dim{color:#9ca3af;font-size:12px;background:transparent;border:none;}")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(14, 8, 14, 8)
         lay.setSpacing(8)
@@ -1038,13 +1039,13 @@ class LongShotBar(QWidget):
         dialog.setOption(QColorDialog.DontUseNativeDialog, True)
         dialog.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
         dialog.setWindowFlag(Qt.WindowMinimizeButtonHint, True)
-        dialog.setStyleSheet('QColorDialog,QColorDialog QWidget{background:#181e2a;color:#dce8fa;border-radius:0;}'
-                            'QColorDialog QLabel{background:transparent;font-size:12px;}'
-                            'QColorDialog QLineEdit,QColorDialog QAbstractSpinBox{background:#223149;'
-                            'border:1px solid #43516a;border-radius:5px;padding:4px;}'
-                            'QColorDialog QPushButton{background:#283d5b;color:#e4efff;border:none;'
-                            'border-radius:6px;padding:7px 12px;}'
-                            'QColorDialog QPushButton:hover{background:#36557c;}')
+        dialog.setStyleSheet("QColorDialog,QColorDialog QWidget{background:#14151a;color:#f4f6fa;border-radius:0;font-family:'Segoe UI','Microsoft YaHei UI';}"
+                            "QColorDialog QLabel{background:transparent;font-size:12px;}"
+                            "QColorDialog QLineEdit,QColorDialog QAbstractSpinBox{background:#111216;"
+                            "border:1px solid rgba(255,255,255,30);border-radius:7px;padding:4px;color:#f4f6fa;}"
+                            "QColorDialog QPushButton{background:#23252c;color:#f4f6fa;border:1px solid rgba(255,255,255,20);"
+                            "border-radius:8px;padding:7px 12px;}"
+                            "QColorDialog QPushButton:hover{background:#2d303a;}")
         translations = {'Pick Screen Color': '屏幕取色', 'Basic colors': '基本颜色', 'Custom colors': '自定义颜色',
                         'Add to Custom Colors': '添加到自定义颜色', 'Hue:': '色相：', 'Sat:': '饱和度：',
                         'Val:': '明度：', 'Red:': '红：', 'Green:': '绿：', 'Blue:': '蓝：', 'HTML:': '色值：'}

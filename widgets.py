@@ -10,7 +10,8 @@ from datetime import date
 from ctypes import wintypes
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import Qt, QTimer, QDate, QRect, QRectF, QSize, QPoint, QEvent, QObject, Signal
+from PySide6.QtCore import (Qt, QTimer, QDate, QRect, QRectF, QSize, QPoint, QPointF, QEvent,
+                            QObject, QPropertyAnimation, QEasingCurve, Signal)
 from PySide6.QtGui import (QColor, QFont, QGuiApplication, QImage, QImageReader, QKeySequence, QPainter,
                            QPen, QPixmap, QShortcut, QTextCursor)
 from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QCalendarWidget, QCheckBox, QDialog, QFrame,
@@ -21,60 +22,70 @@ from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QCalendarWidget, Q
                                QToolButton, QVBoxLayout, QWidget, QTextBrowser)
 
 import common as C
+import glass_ui as G
 import icons
 
 BASE_QSS = """
-QWidget{background:#181a24;color:#eef1f7;font-family:'Microsoft YaHei UI';}
+QWidget{background:#14151a;color:#f4f6fa;font-family:'Segoe UI','Microsoft YaHei UI';}
 QLabel{background:transparent;}
-QPushButton{background:rgba(255,255,255,18);color:#fff;border:1px solid rgba(255,255,255,36);
+QPushButton{background:#23252c;color:#f4f6fa;border:1px solid rgba(255,255,255,24);
 border-radius:8px;padding:6px 14px;font-size:12.5px;}
-QPushButton:hover{background:rgba(255,255,255,30);}
-QLineEdit,QTextEdit{background:rgba(255,255,255,20);color:#fff;border:1px solid rgba(255,255,255,40);
+QPushButton:hover{background:#2d303a;}
+QLineEdit,QTextEdit{background:#111216;color:#f4f6fa;border:1px solid rgba(255,255,255,30);
 border-radius:8px;padding:7px 10px;font-size:13px;}
 QListWidget{background:transparent;border:none;font-size:13px;}
-QListWidget::item{background:rgba(255,255,255,16);border-radius:8px;margin:3px 0;padding:10px;}
-QListWidget::item:selected{background:rgba(59,130,246,90);}
-"""   # R146：桌面插件五窗已迁 PLUGIN_QSS 黑透壳，本表仅剩长截图编辑器（longedit）在用
+QListWidget::item{background:rgba(255,255,255,14);border-radius:8px;margin:3px 0;padding:10px;}
+QListWidget::item:selected{background:rgba(37,99,235,120);}
+"""   # R332：统一至中性深炭黑曜石暗房体系（#14151a + #23252c + Segoe UI/微软雅黑）
 
 
-# ---------- R146 桌面插件统一壳（用户拍板 macOS HIG 唯一裁决，待统一五窗全量改造） ----------
-# 照 sticky.py R137 插件范式：无边框 Tool|Frameless+WA_TranslucentBackground、root 12 阴影留白、
-# body QFrame#pluginBody（R155 实底 #10141e——用户点名「独立窗口不要透明，透底显乱」，
-# 原黑透 rgba(16,20,30,202) 退役；圆角 10/1px 白 18）、柔影 26/4/130、
-# 大标题栏 38（标题 17/700+副信息 12/#7c8294+钉 14/叉 20 lucide 同源）、标题栏拖动、Esc 关闭、
-# EdgeResizer 八向缩放。控件无描边体系（分区靠底色梯度——R134/R141/R145 判例收敛）。
-# WA_TranslucentBackground 保留——圆角与自绘阴影所需，非「透明窗体」。
-PLUGIN_QSS = """
-QFrame#pluginBody { background:#10141e; border-radius:10px;
-  border:1px solid rgba(255,255,255,18); }
-QLabel { background:transparent; color:#eef1f7; }
-QToolButton#headBtn { background:transparent; border:none; color:#9ca3af;
-  font-size:13px; padding:2px 6px; border-radius:6px; }
-QToolButton#headBtn:hover { background:rgba(255,255,255,14); color:#ffffff; }
-QToolButton#headBtn:checked { color:#60a5fa; background:rgba(96,165,250,26); }
-QPushButton { background:rgba(255,255,255,10); color:#eef1f7; border:none;
-  border-radius:6px; padding:6px 14px; font-size:12.5px; }
-QPushButton:hover { background:rgba(255,255,255,18); }
-QPushButton:pressed { background:rgba(255,255,255,24); }
-QPushButton#primaryBtn { background:#3b82f6; color:#ffffff; font-weight:600; }
-QPushButton#primaryBtn:hover { background:#4a90f9; }
-QPushButton#primaryBtn:pressed { background:#2f6fd6; }
-QLineEdit, QTextEdit, QPlainTextEdit { background:rgba(255,255,255,8); color:#eef1f7;
-  border:1px solid rgba(255,255,255,28); border-radius:10px; padding:8px 12px;
-  font-size:13px; selection-background-color:rgba(59,130,246,120); }
-QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus { border:1px solid rgba(96,165,250,160); }
-QListWidget { background:transparent; border:none; font-size:13px; outline:0; }
-QListWidget::item { background:transparent; border-radius:9px; margin:2px 4px; padding:9px 12px;
-  color:#eef1f7; }
-QListWidget::item:hover { background:rgba(255,255,255,26); }
-QListWidget::item:selected { background:rgba(59,130,246,105); }
-QScrollArea { background:transparent; border:none; }
-QScrollBar:vertical { background:transparent; width:6px; margin:2px; }
-QScrollBar::handle:vertical { background:rgba(255,255,255,42); border-radius:3px; min-height:30px; }
-QScrollBar::handle:vertical:hover { background:rgba(255,255,255,84); }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:transparent; }
+def build_plugin_qss(theme="dark"):
+    """R332 统一插件窗浅/暗双主题样式表（消费 glass_ui 令牌；实底不透底、不显乱）。"""
+    t = G.tokens("light" if theme == "light" else "dark")
+    is_dark = t["is_dark"]
+    head_hv = "rgba(255,255,255,16)" if is_dark else "rgba(15,23,42,14)"
+    btn_bg = t["choice_bg_css"]
+    btn_hv = t["choice_hover_css"]
+    btn_pr = "rgba(255,255,255,26)" if is_dark else "#d6e2f8"
+    item_hv = "rgba(255,255,255,20)" if is_dark else "rgba(37,99,235,16)"
+    item_sel = "rgba(59,130,246,95)" if is_dark else "rgba(37,99,235,34)"
+    scroll_hv = "rgba(255,255,255,84)" if is_dark else "rgba(15,23,42,84)"
+    return f"""
+QFrame#pluginBody {{ background:{t['window_css']}; border-radius:10px;
+  border:1px solid {t['group_border_css']}; }}
+QLabel {{ background:transparent; color:{t['tx']}; font-family:'Segoe UI','Microsoft YaHei UI'; }}
+QToolButton#headBtn {{ background:transparent; border:none; color:{t['tx2']};
+  font-size:13px; padding:2px 6px; border-radius:6px; }}
+QToolButton#headBtn:hover {{ background:{head_hv}; color:{t['tx']}; }}
+QToolButton#headBtn:checked {{ color:{t['accent']}; background:{t['accent_soft_css']}; }}
+QPushButton {{ background:{btn_bg}; color:{t['tx']}; border:1px solid {t['group_border_css']};
+  border-radius:8px; padding:6px 14px; font-size:12.5px; font-family:'Segoe UI','Microsoft YaHei UI'; }}
+QPushButton:hover {{ background:{btn_hv}; }}
+QPushButton:pressed {{ background:{btn_pr}; }}
+QPushButton#primaryBtn {{ background:{t['btn_primary']}; color:#ffffff; border:none; font-weight:600; }}
+QPushButton#primaryBtn:hover {{ background:{t['btn_primary_hover']}; }}
+QPushButton#primaryBtn:pressed {{ background:#1d4ed8; }}
+QLineEdit, QTextEdit, QPlainTextEdit {{ background:{t['input_bg_css']}; color:{t['tx']};
+  border:1px solid {t['input_border_css']}; border-radius:8px; padding:8px 12px;
+  font-size:13px; font-family:'Segoe UI','Microsoft YaHei UI';
+  selection-background-color:rgba(37,99,235,110); }}
+QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus {{ border:1px solid {t['accent']}; }}
+QListWidget {{ background:transparent; border:none; font-size:13px; outline:0; }}
+QListWidget::item {{ background:transparent; border-radius:8px; margin:2px 4px; padding:9px 12px;
+  color:{t['tx']}; }}
+QListWidget::item:hover {{ background:{item_hv}; }}
+QListWidget::item:selected {{ background:{item_sel}; color:{t['tx']}; }}
+QScrollArea {{ background:transparent; border:none; }}
+QScrollBar:vertical {{ background:transparent; width:6px; margin:2px; }}
+QScrollBar::handle:vertical {{ background:{t['scroll_handle']}; border-radius:3px; min-height:30px; }}
+QScrollBar::handle:vertical:hover {{ background:{scroll_hv}; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background:transparent; }}
+{G.tooltip_qss(t['name'])}
 """
+
+
+PLUGIN_QSS = build_plugin_qss("dark")
 
 
 class _DragFilter(QObject):
@@ -96,7 +107,7 @@ class _DragFilter(QObject):
 
 
 class _PluginHeaderIconButton(QToolButton):
-    """插件窗标题图标钮：悬停换亮色图标，并在移动事件中重申手型光标。"""
+    """插件窗标题图标钮：悬停换亮色图标，支持浅深双主题与移动事件中重申手型光标。"""
 
     def __init__(self, name, size, parent=None, checkable=False):
         super().__init__(parent)
@@ -104,6 +115,7 @@ class _PluginHeaderIconButton(QToolButton):
         self._icon_size = size
         self._hovered = False
         self._selected = False
+        self._theme = "dark"
         self.setCheckable(checkable)
         self.setCursor(Qt.PointingHandCursor)
         self.setMouseTracking(True)
@@ -111,10 +123,18 @@ class _PluginHeaderIconButton(QToolButton):
         self.setIconSize(QSize(size, size))
         self._sync_icon()
 
+    def set_theme(self, theme="dark"):
+        self._theme = "light" if theme == "light" else "dark"
+        self._sync_icon()
+
     def _sync_icon(self):
-        color = ("#93c5fd" if self._hovered else "#60a5fa") if self._selected \
-            else ("#eef1f7" if self._hovered else "#9ca3af")
-        self._cur = icons.lucide_icon(self._icon_name, color, self._icon_size)
+        if self._theme == "light":
+            color = ("#1d4ed8" if self._hovered else "#2563eb") if self._selected \
+                else ("#0f172a" if self._hovered else "#475569")
+        else:
+            color = ("#93c5fd" if self._hovered else "#60a5fa") if self._selected \
+                else ("#eef1f7" if self._hovered else "#9ca3af")
+        self._cur = icons.lucide_icon(self._icon_name, color, self._icon_size, sw=1.9)
         self.setIcon(self._cur)
 
     def set_selected(self, selected):
@@ -139,18 +159,24 @@ class _PluginHeaderIconButton(QToolButton):
 
 
 class _HoverLucidePushButton(QPushButton):
-    """QPushButton 图标钮：QSS 无法改写已着色 QIcon，悬停时直接换亮色图标。"""
+    """QPushButton 图标钮：QSS 无法改写已着色 QIcon，悬停时直接换亮色图标，支持浅深双主题。"""
 
-    def __init__(self, name, size, parent=None):
+    def __init__(self, name, size, parent=None, theme="dark"):
         super().__init__(parent)
-        self._icon_idle = icons.lucide_icon(name, "#9ca3af", size)
-        self._icon_hover = icons.lucide_icon(name, "#eef1f7", size)
+        self._ic_name = name
+        self._ic_size = size
         self._hovered = False
         self.setIconSize(QSize(size, size))
-        self.setIcon(self._icon_idle)
         self.setCursor(Qt.PointingHandCursor)
         self.setMouseTracking(True)
         self.setAttribute(Qt.WA_Hover, True)
+        self.set_theme(theme)
+
+    def set_theme(self, theme="dark"):
+        is_light = (theme == "light")
+        self._icon_idle = icons.lucide_icon(self._ic_name, "#475569" if is_light else "#9ca3af", self._ic_size)
+        self._icon_hover = icons.lucide_icon(self._ic_name, "#0b0f19" if is_light else "#f4f6fa", self._ic_size)
+        self.setIcon(self._icon_hover if self._hovered else self._icon_idle)
 
     def _set_hovered(self, hovered):
         hovered = bool(hovered)
@@ -207,12 +233,39 @@ def add_minimize_button(win, layout, size=34):
     return button
 
 
-def _plugin_shell(win, title, sub="", on_hide=None, min_size=(280, 240)):
-    """R146 五窗统一壳装配：无边框黑透插件（标题栏/钉×/拖动/Esc/阴影/八向缩放）。
-    返回 (body_layout, sub_lbl)——内容控件往 body_layout 装，副信息（计数等）写 sub_lbl。"""
+def apply_plugin_shell_theme(win, theme="dark"):
+    """R332 统一刷新 _plugin_shell 标题、副标、阴影与置顶/最小化/关闭三枚标题栏按钮。"""
+    theme = "light" if theme == "light" else "dark"
+    win._theme = theme
+    t = G.tokens(theme)
+    is_dark = t["is_dark"]
+    if hasattr(win, "_shell_title") and win._shell_title is not None:
+        win._shell_title.setStyleSheet(f"color:{t['tx']};font-size:17px;font-weight:700;background:transparent;")
+    if hasattr(win, "_shell_sub") and win._shell_sub is not None:
+        win._shell_sub.setStyleSheet(f"color:{t['tx3']};font-size:12px;background:transparent;")
+    for btn_name in ("_shell_pin", "_shell_close", "btn_minimize"):
+        btn = getattr(win, btn_name, None)
+        if btn is not None and hasattr(btn, "set_theme"):
+            btn.set_theme(theme)
+    if hasattr(win, "btn_minimize") and win.btn_minimize is not None:
+        hv = "rgba(255,255,255,20)" if is_dark else "rgba(15,23,42,16)"
+        pr = "rgba(255,255,255,30)" if is_dark else "rgba(15,23,42,26)"
+        win.btn_minimize.setStyleSheet(
+            "QToolButton#windowMinimizeButton{background:transparent;border:none;padding:0;border-radius:6px;}"
+            f"QToolButton#windowMinimizeButton:hover{{background:{hv};}}"
+            f"QToolButton#windowMinimizeButton:pressed{{background:{pr};}}")
+    sh = getattr(win, "_shell_shadow", None)
+    if sh is not None:
+        sh.setColor(QColor(0, 0, 0, 130) if is_dark else QColor(36, 54, 108, 62))
+
+
+def _plugin_shell(win, title, sub="", on_hide=None, min_size=(280, 240), theme=None):
+    """R146/R332 统一独立工具窗壳（支持浅/暗双主题实时切换 + 标题栏/钉×/拖动/Esc/阴影/八向缩放）。"""
     win.setWindowFlags(C.utility_window_flags())
     win.setAttribute(Qt.WA_TranslucentBackground, True)
     win._pinned = False                                       # 钉态真相源（_toggle_pin 翻转）
+    resolved_theme = theme if theme in ("light", "dark") else getattr(win, "_theme", "dark")
+    win._theme = "light" if resolved_theme == "light" else "dark"
     win.setMinimumSize(*min_size)
     root = QVBoxLayout(win)
     root.setContentsMargins(12, 12, 12, 12)                   # 四边留白给自绘阴影
@@ -223,6 +276,7 @@ def _plugin_shell(win, title, sub="", on_hide=None, min_size=(280, 240)):
     sh.setOffset(0, 4)
     sh.setColor(QColor(0, 0, 0, 130))
     body.setGraphicsEffect(sh)
+    win._shell_shadow = sh
     root.addWidget(body)
     bl = QVBoxLayout(body)
     bl.setContentsMargins(12, 6, 12, 10)
@@ -234,10 +288,8 @@ def _plugin_shell(win, title, sub="", on_hide=None, min_size=(280, 240)):
     hl.setContentsMargins(4, 0, 0, 0)
     hl.setSpacing(8)
     t = QLabel(title, head)
-    t.setStyleSheet("color:#eef1f7;font-size:17px;font-weight:700;background:transparent;")
     hl.addWidget(t)
     sub_lbl = QLabel(sub, head)
-    sub_lbl.setStyleSheet("color:#7c8294;font-size:12px;background:transparent;")
     hl.addWidget(sub_lbl)
     hl.addStretch()
     pin = _PluginHeaderIconButton("pin", 14, head, checkable=True)
@@ -267,22 +319,28 @@ def _plugin_shell(win, title, sub="", on_hide=None, min_size=(280, 240)):
     esc = QShortcut(QKeySequence("Esc"), win)                 # Esc 关闭（窗级上下文）
     esc.setContext(Qt.WindowShortcut)
     esc.activated.connect(on_hide or win.close)
+    win._shell_body = body
+    win._shell_title = t
+    win._shell_sub = sub_lbl
+    win._shell_pin = pin
+    win._shell_close = x
     win._edge_resizer = C.EdgeResizer(win, *min_size)         # 八向缩放（引用保活）
+    apply_plugin_shell_theme(win, win._theme)
     return bl, sub_lbl
 
 
 # ---------- 待办 ----------
 class TodoWindow(QWidget):
-    """R146 mac 化：统一黑透插件壳（原系统标题栏+BASE_QSS 实底描边体系退役）；
+    """R146 mac 化：统一插件壳，R332 接入浅/暗光学双主题同步；
     勾选框复用 sticky._RowCheck 自绘矢量框（DPR 锐利，与任务清单同源）；
     回车添加（添加钮退役——mac 提醒事项范式，输入即回车）。"""
 
-    def __init__(self):
+    def __init__(self, theme="dark"):
         super().__init__(None)
+        self._theme = "light" if theme == "light" else "dark"
         self.setWindowTitle(f"{C.APP_NAME} · 待办")
         self.resize(400, 460)
-        bl, self.cnt, = _plugin_shell(self, "待办")
-        self.setStyleSheet(PLUGIN_QSS)
+        bl, self.cnt, = _plugin_shell(self, "待办", theme=self._theme)
         self.inp = QLineEdit()
         self.inp.setPlaceholderText("新建待办，回车添加")
         self.inp.returnPressed.connect(self.add)
@@ -291,11 +349,18 @@ class TodoWindow(QWidget):
         self.listw.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)   # 长文本截断不横滚（提醒事项范式）
         bl.addWidget(self.listw, 1)
         self.items = C.load_todos()
-        self.render()
+        self.apply_theme(self._theme)
         QTimer.singleShot(50, self.inp.setFocus)
+
+    def apply_theme(self, theme="dark"):
+        self._theme = "light" if theme == "light" else "dark"
+        apply_plugin_shell_theme(self, self._theme)
+        self.setStyleSheet(build_plugin_qss(self._theme))
+        self.render()
 
     def render(self):
         from sticky import _RowCheck                    # R146 自绘矢量勾选框同源（局部 import 防顶层环）
+        t = G.tokens(self._theme)
         self.listw.clear()
         n_left = 0
         for i, it in enumerate(self.items):
@@ -306,10 +371,10 @@ class TodoWindow(QWidget):
             cb = _RowCheck(w, it.get("done", False))
             cb.toggled.connect(lambda v, ix=i: self.toggle(ix, v))
             lbl = QLabel(it["t"])
-            lbl.setStyleSheet("font-size:13px;")
             if it.get("done"):
-                lbl.setStyleSheet("font-size:13px;color:#6b7280;text-decoration:line-through;")
+                lbl.setStyleSheet(f"font-size:13px;color:{t['tx3']};text-decoration:line-through;background:transparent;")
             else:
+                lbl.setStyleSheet(f"font-size:13px;color:{t['tx']};background:transparent;")
                 n_left += 1
             wl.addWidget(cb)
             wl.addWidget(lbl, 1)
@@ -335,44 +400,48 @@ class TodoWindow(QWidget):
 # ---------- 日历（2026 法定节假日/调休角标） ----------
 class HolidayCalendar(QCalendarWidget):
     """整格自绘：大号数字统一竖向节奏，休/班角标压在数字正下方成组；选中蓝底、
-    今日蓝环微蓝底、非本月置灰。导航条隐藏，由 CalendarWindow 自绘年月选择与翻页。"""
+    今日蓝环微蓝底、非本月置灰。支持浅/暗双主题实时切换。"""
 
-    def __init__(self, marks):
+    def __init__(self, marks, theme="dark"):
         super().__init__()
         self._marks = marks          # QDate -> (节日名, 是否休)
+        self._theme = "light" if theme == "light" else "dark"
+
+    def set_theme(self, theme="dark"):
+        self._theme = "light" if theme == "light" else "dark"
+        self.updateCells()
 
     def paintCell(self, painter, rect, date):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing, True)
+        is_dark = (self._theme == "dark")
         h = self._marks.get(date)
         sel = date == self.selectedDate()
         today = date == QDate.currentDate()
         other = date.month() != self.monthShown()
         body = rect.adjusted(3, 3, -3, -3)     # R90：格子多一分呼吸
-        if sel:                              # 选中日：实心蓝圆角底（全局选中色 #3b82f6）
+        if sel:                              # 选中日：实心宝石蓝圆角底
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor("#3b82f6"))
+            painter.setBrush(QColor("#2563eb"))
             painter.drawRoundedRect(body, 8, 8)
-        elif today:                          # 今日：蓝描边 + 微蓝底，比描边圈更醒目
-            painter.setPen(QPen(QColor("#3b82f6"), 1.6))
-            painter.setBrush(QColor(59, 130, 246, 36))
+        elif today:                          # 今日：蓝描边 + 微蓝底
+            painter.setPen(QPen(QColor("#2563eb" if not is_dark else "#3b82f6"), 1.6))
+            painter.setBrush(QColor(37, 99, 235, 24 if not is_dark else 38))
             painter.drawRoundedRect(body, 8, 8)
         # 日期数字：全部格子同一竖向节奏（略高于中心），整表对齐不散
         if sel:
             col = QColor("#ffffff")
         elif h and h[1]:
-            col = QColor("#f87171")
+            col = QColor("#f87171" if is_dark else "#dc2626")
         elif h:
-            col = QColor("#22d3ee")
+            col = QColor("#22d3ee" if is_dark else "#0891b2")
         elif other:
-            col = QColor("#525868")
+            col = QColor("#565d6e" if is_dark else "#94a3b8")
         elif date.dayOfWeek() >= 6:
-            col = QColor("#e08e8e")
+            col = QColor("#e08e8e" if is_dark else "#e11d48")
         else:
-            col = QColor("#e6eaf3")
-        f = QFont("Microsoft YaHei UI")
-        f.setPixelSize(21)
-        f.setBold(bool(h) or sel or today)
+            col = QColor("#f4f6fa" if is_dark else "#0b0f19")
+        f = G.crisp_font(21, QFont.Bold if (bool(h) or sel or today) else QFont.Normal, latin=True)
         painter.setFont(f)
         painter.setPen(col)
         num_top = rect.top() + int(rect.height() * 0.20)
@@ -386,9 +455,7 @@ class HolidayCalendar(QCalendarWidget):
             painter.setBrush(QColor("#ef4444") if h[1] else QColor("#0891b2"))
             painter.drawRoundedRect(badge, 6, 6)
             painter.setPen(QColor("#ffffff"))
-            bf = QFont("Microsoft YaHei UI")
-            bf.setPixelSize(13)
-            bf.setBold(True)
+            bf = G.crisp_font(12, QFont.Bold)
             painter.setFont(bf)
             painter.drawText(badge, Qt.AlignCenter, "休" if h[1] else "班")
         painter.restore()
@@ -397,23 +464,32 @@ class HolidayCalendar(QCalendarWidget):
 class _CalendarPicker(QFrame):
     """年/月选择面板：显式绘制实色底，透明只保留在圆角外部。"""
 
+    def __init__(self, parent=None, flags=Qt.WindowFlags(), theme="dark"):
+        super().__init__(parent, flags)
+        self._theme = "light" if theme == "light" else "dark"
+
+    def set_theme(self, theme="dark"):
+        self._theme = "light" if theme == "light" else "dark"
+        self.update()
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setBrush(QColor(C.UI_POPUP_BG))
-        painter.setPen(QPen(QColor(255, 255, 255, 18), 1))
+        if self._theme == "light":
+            painter.setBrush(QColor("#ffffff"))
+            painter.setPen(QPen(QColor(58, 80, 138, 42), 1))
+        else:
+            painter.setBrush(QColor("#1c1e24"))
+            painter.setPen(QPen(QColor(255, 255, 255, 22), 1))
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
 
 
 class CalendarWindow(QWidget):
-    """R90 重设计：无边框半透插件壳，与任务清单同一语言——自绘阴影卡片（令牌色）、
-    徽章标题栏（兼拖动把手）、钉置顶（默认钉：兼容原置顶工具窗行为）、×/Esc 关闭。
-    导航四矢量箭头/今天钮保留，年月点击弹出网格选择器，角标与选中格色值保持。
-    R148 顶部呼吸重排（用户点名导航样式与三处间距别扭）：导航行 26→30、页码 15→16px、
-    导航↔星期头 +8 呼吸位、星期头行 26→32（文字上下各 ~10px）、窗高 710→728 全额投给间距。"""
+    """R90 重设计 + R332 双主题同步：无边框实底卡片壳、徽章标题栏、钉置顶、×/Esc 关闭。"""
 
-    def __init__(self):
+    def __init__(self, theme="dark"):
         super().__init__(None)
+        self._theme = "light" if theme == "light" else "dark"
         self.setWindowTitle(f"{C.APP_NAME} · 日历")
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setWindowFlags(C.utility_window_flags())
@@ -443,45 +519,24 @@ class CalendarWindow(QWidget):
         hl = QHBoxLayout(self.head)
         hl.setContentsMargins(2, 0, 0, 0)
         hl.setSpacing(8)
-        badge = QLabel("历", self.head)
-        badge.setFixedSize(22, 22)
+        badge = QLabel(self.head)
+        badge.setFixedSize(24, 24)
         badge.setAlignment(Qt.AlignCenter)
-        badge.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
-                            " stop:0 #60a5fa, stop:1 #2563eb); color:#ffffff;"
-                            " font-size:11px; font-weight:700; border-radius:7px;")
+        self._cal_badge = badge
         hl.addWidget(badge)
         self.title = QLabel("日历", self.head)
-        self.title.setStyleSheet("color:#f9fafb; font-size:14px; font-weight:600;"
-                                 " background:transparent;")
         hl.addWidget(self.title)
-        sub = QLabel("节假日与调休", self.head)
-        sub.setStyleSheet("color:#6b7280; font-size:11px; background:transparent;")
-        hl.addWidget(sub)
+        self._sub_lbl = QLabel("节假日与调休", self.head)
+        hl.addWidget(self._sub_lbl)
         hl.addStretch()
         self.btn_pin = self._head_btn("", "置顶：钉在最前 / 再点取消", checkable=True)
         self.btn_pin.setIconSize(QSize(14, 14))          # 钉图标：与任务清单同款矢量
         self.btn_pin.clicked.connect(self.toggle_pin)
-        self._sync_pin_icon(False)                       # R150：默认不钉（用户点名：钉由用户手动点）
         add_minimize_button(self, hl, 26)
         self.btn_close = self._head_btn("", "关闭（Esc）")
-        self.btn_close.setIcon(icons.lucide_icon("x", "#9ca3af", 16))   # R149：18→16 与任务清单新叉全局一致（用户点名「日历改成跟这个一致」）
         self.btn_close.setIconSize(QSize(16, 16))
         self.btn_close.clicked.connect(self.close)
         lay.addWidget(self.head)
-
-        self.setStyleSheet(f"""
-        QFrame#calBody {{ background:{C.UI_BG_CARD}; border-radius:{C.UI_RADIUS}px;
-          border:1px solid {C.UI_BORDER}; }}
-        QLabel {{ background:transparent; color:{C.UI_TEXT}; font-family:'Microsoft YaHei UI'; }}
-        QToolButton {{ background:transparent; border:none; color:{C.UI_TEXT2};
-          font-size:13px; padding:2px 6px; border-radius:6px; }}
-        QToolButton:hover {{ background:rgba(255,255,255,26); color:{C.UI_TEXT}; }}
-        QToolButton:checked {{ color:#60a5fa; background:rgba(59,130,246,30); }}
-        QCalendarWidget QAbstractItemView{{background:transparent;outline:0;
-          selection-background-color:transparent;font-family:'Microsoft YaHei UI';}}
-        QCalendarWidget #qt_calendar_calendarview::item,
-        QCalendarWidget #qt_calendar_calendarview::item:selected{{background:transparent;}}
-        """)
 
         self._marks = {}
         for dstr, name, off in C.HOLIDAYS_ALL:
@@ -489,7 +544,7 @@ class CalendarWindow(QWidget):
             self._marks[QDate(y, m, d)] = (name, bool(off))
 
         # 自绘导航：四个步进按钮保留；年份、月份中间值本身也可点击选择。
-        self.cal = HolidayCalendar(self._marks)
+        self.cal = HolidayCalendar(self._marks, theme=self._theme)
         self._year_min = self.cal.minimumDate().year()
         self._year_max = self.cal.maximumDate().year()
         self._year_picker_last_start = ((self._year_max - 1) // 12) * 12 + 1
@@ -498,8 +553,6 @@ class CalendarWindow(QWidget):
         self.cal.setVerticalHeaderFormat(QCalendarWidget.NoVerticalHeader)
         self.cal.setNavigationBarVisible(False)
         self.cal.setAutoFillBackground(False)    # R148：cal 壳 autoFill 用 palette Base 填底（offscreen/fusion 下露白版），QSS 管不到，代码级关（R95/R146 同判例）
-        # 表头行（模型第 0 行）默认与日期行一起被 Stretch 均分视口高度（7×79px），
-        # 周一…周日孤悬半空、6 行月的角标被挤到贴底信息行——钉成矮条，日期行吃满剩余
         _view = self.cal.findChild(QTableView, "qt_calendar_calendarview")
         if _view is not None:
             _vh = _view.verticalHeader()
@@ -510,26 +563,22 @@ class CalendarWindow(QWidget):
             for _r in range(1, 7):
                 _vh.resizeSection(_r, 87)                    # 6 个日期行：32+6×87=554≤视口（728 窗高预算内）
 
-        def nav_btn(txt, tip, cb, wide=30):
-            b = QPushButton(txt)
-            b.setFixedSize(wide, 30)             # R148：导航行高 26→30（原 26 扁平挤压，箭头与页码喘不过气）
-            b.setToolTip(tip)
-            b.setCursor(Qt.PointingHandCursor)
-            b.setStyleSheet("QPushButton{background:transparent;color:#a7adbc;border:none;"
-                            "border-radius:7px;font-size:15px;font-weight:600;}"
-                            "QPushButton:hover{background:rgba(255,255,255,22);color:#eef1f7;}"
-                            "QPushButton:pressed{background:rgba(59,130,246,90);color:#ffffff;}")
-            b.clicked.connect(cb)
-            return b
-
         nav = QHBoxLayout()
         nav.setSpacing(2)
         nav.addSpacing(58)                   # 右侧多 今天钮 52+间距6：左侧补等宽，页码标题真居中
         # R137：导航箭头 lucide 化（程序化 chevl 系小窗退役，全窗图标同源 lucide）
-        nav.addWidget(icons.tool_button(None, "上一年", self.cal.showPreviousYear,
-                                        color="#a7adbc", w=30, h=30, lucide="chevrons-left"))
-        nav.addWidget(icons.tool_button(None, "上一月", self.cal.showPreviousMonth,
-                                        color="#a7adbc", w=30, h=30, lucide="chevron-left"))
+        self._nav_arrows = [
+            ("chevrons-left", icons.tool_button(None, "上一年", self.cal.showPreviousYear,
+                                                color="#a7adbc", w=30, h=30, lucide="chevrons-left")),
+            ("chevron-left", icons.tool_button(None, "上一月", self.cal.showPreviousMonth,
+                                               color="#a7adbc", w=30, h=30, lucide="chevron-left")),
+            ("chevron-right", icons.tool_button(None, "下一月", self.cal.showNextMonth,
+                                                color="#a7adbc", w=30, h=30, lucide="chevron-right")),
+            ("chevrons-right", icons.tool_button(None, "下一年", self.cal.showNextYear,
+                                                 color="#a7adbc", w=30, h=30, lucide="chevrons-right")),
+        ]
+        nav.addWidget(self._nav_arrows[0][1])
+        nav.addWidget(self._nav_arrows[1][1])
         self.page_lbl = QWidget(self.body)
         self.page_lbl.setFixedHeight(30)
         self.page_lbl.setStyleSheet("background:transparent;font-size:16px;")
@@ -537,17 +586,11 @@ class CalendarWindow(QWidget):
         _page_lay.setContentsMargins(0, 0, 0, 0)
         _page_lay.setSpacing(3)
         _page_lay.addStretch(1)
-        _picker_btn_qss = (
-            "QPushButton{background:transparent;color:#eef1f7;border:none;"
-            "border-radius:7px;padding:0 6px;font-size:16px;font-weight:700;}"
-            "QPushButton:hover{background:rgba(255,255,255,18);color:#ffffff;}"
-            "QPushButton:pressed{background:rgba(59,130,246,90);color:#ffffff;}")
         self.year_btn = QPushButton("", self.page_lbl)
         self.year_btn.setObjectName("calYearPicker")
         self.year_btn.setToolTip("选择年份")
         self.year_btn.setCursor(Qt.PointingHandCursor)
         self.year_btn.setFixedHeight(28)
-        self.year_btn.setStyleSheet(_picker_btn_qss)
         self.year_btn.clicked.connect(self._open_year_picker)
         _page_lay.addWidget(self.year_btn)
         self.month_btn = QPushButton("", self.page_lbl)
@@ -555,7 +598,6 @@ class CalendarWindow(QWidget):
         self.month_btn.setToolTip("选择月份")
         self.month_btn.setCursor(Qt.PointingHandCursor)
         self.month_btn.setFixedHeight(28)
-        self.month_btn.setStyleSheet(_picker_btn_qss)
         self.month_btn.clicked.connect(self._open_month_picker)
         _page_lay.addWidget(self.month_btn)
         _page_lay.addStretch(1)
@@ -563,35 +605,102 @@ class CalendarWindow(QWidget):
         self._month_picker = None
         self._year_picker_start = 1
         nav.addWidget(self.page_lbl, 1)
-        nav.addWidget(icons.tool_button(None, "下一月", self.cal.showNextMonth,
-                                        color="#a7adbc", w=30, h=30, lucide="chevron-right"))
-        nav.addWidget(icons.tool_button(None, "下一年", self.cal.showNextYear,
-                                        color="#a7adbc", w=30, h=30, lucide="chevrons-right"))
+        nav.addWidget(self._nav_arrows[2][1])
+        nav.addWidget(self._nav_arrows[3][1])
         nav.addSpacing(6)
-        # 宽度须 ≥ sizeHint：13px 加粗“今天”要 54，压窄会裁字——46 时左侧被切掉一截
-        self.today_btn = nav_btn("今天", "回到今天", self._go_today, 52)
-        self.today_btn.setStyleSheet(
-            "QPushButton{background:rgba(59,130,246,36);color:#9ec1ff;border:none;"
-            "border-radius:7px;font-size:12px;font-weight:600;}"
-            "QPushButton:hover{background:rgba(59,130,246,70);color:#ffffff;}"
-            "QPushButton:pressed{background:#3b82f6;color:#ffffff;}")
+        self.today_btn = QPushButton("今天", self.body)
+        self.today_btn.setFixedSize(52, 30)
+        self.today_btn.setToolTip("回到今天")
+        self.today_btn.setCursor(Qt.PointingHandCursor)
+        self.today_btn.clicked.connect(self._go_today)
         nav.addWidget(self.today_btn)
         lay.addLayout(nav)
-        lay.addSpacing(8)     # R148：导航↔星期头呼吸位（nav 恒显，永久 spacing 安全；原 6px 贴死，用户点名别扭）
+        lay.addSpacing(8)     # R148：导航↔星期头呼吸位
 
-        self._style_header()
         lay.addWidget(self.cal, 1)
         self.info = QLabel("")
-        self.info.setStyleSheet("color:#dfe4ef;font-size:13px;font-weight:500;"
-                                "background:transparent;border:none;")
         lay.addWidget(self.info)
-        leg = QLabel("红「休」= 法定节假日　·　青「班」= 调休上班日　·　点日期看节日名称")
-        leg.setStyleSheet("color:#6f7688;font-size:11px;background:transparent;border:none;")
-        lay.addWidget(leg)
+        self._leg_lbl = QLabel("红「休」= 法定节假日　·　青「班」= 调休上班日　·　点日期看节日名称")
+        lay.addWidget(self._leg_lbl)
         self.cal.clicked.connect(self._show_day)
         self.cal.currentPageChanged.connect(self._sync_page)
+        self.apply_theme(self._theme)
         self._sync_page(self.cal.yearShown(), self.cal.monthShown())
         self._show_day(date.today())
+
+    def apply_theme(self, theme="dark"):
+        self._theme = "light" if theme == "light" else "dark"
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        hv = "rgba(255,255,255,22)" if is_dark else "rgba(15,23,42,16)"
+        pr = "rgba(255,255,255,32)" if is_dark else "rgba(15,23,42,24)"
+        chk_bg = "rgba(59,130,246,32)" if is_dark else "rgba(37,99,235,24)"
+        self._cal_badge.setStyleSheet(
+            f"background:rgba(14,165,233,{46 if is_dark else 28}); border-radius:7px;"
+        )
+        self._cal_badge.setPixmap(icons.lucide("calendar-days", "#38bdf8" if is_dark else "#0284c7", 14, sw=2.0))
+        self.title.setStyleSheet(f"color:{t['tx']}; font-size:14.5px; font-weight:700; background:transparent;")
+        self._sub_lbl.setStyleSheet(f"color:{t['tx3']}; font-size:11px; background:transparent;")
+        self.btn_close.setIcon(icons.lucide_icon("x", t["tx2"], 16))
+        if hasattr(self, "btn_minimize") and self.btn_minimize is not None:
+            self.btn_minimize.setStyleSheet(
+                "QToolButton#windowMinimizeButton{background:transparent;border:none;padding:0;border-radius:6px;}"
+                f"QToolButton#windowMinimizeButton:hover{{background:{hv};}}"
+                f"QToolButton#windowMinimizeButton:pressed{{background:{pr};}}"
+            )
+            if hasattr(self.btn_minimize, "set_theme"):
+                self.btn_minimize.set_theme(self._theme)
+            else:
+                self.btn_minimize.setIcon(icons.lucide_icon("minus", t["tx2"], 16))
+        self._sync_pin_icon(self._pinned)
+        eff = self.body.graphicsEffect()
+        if isinstance(eff, QGraphicsDropShadowEffect):
+            eff.setColor(QColor(0, 0, 0, 130) if is_dark else QColor(36, 54, 108, 62))
+        self.setStyleSheet(f"""
+        QFrame#calBody {{ background:{t['window_css']}; border-radius:10px;
+          border:1px solid {t['group_border_css']}; }}
+        QLabel {{ background:transparent; color:{t['tx']}; font-family:'Segoe UI','Microsoft YaHei UI'; }}
+        QToolButton {{ background:transparent; border:none; color:{t['tx2']};
+          font-size:13px; padding:2px 6px; border-radius:6px; }}
+        QToolButton:hover {{ background:{hv}; color:{t['tx']}; }}
+        QToolButton:checked {{ color:{t['accent']}; background:{chk_bg}; }}
+        QCalendarWidget QAbstractItemView{{background:transparent;outline:0;
+          selection-background-color:transparent;font-family:'Segoe UI','Microsoft YaHei UI';}}
+        QCalendarWidget #qt_calendar_calendarview::item,
+        QCalendarWidget #qt_calendar_calendarview::item:selected{{background:transparent;}}
+        {G.tooltip_qss(t['name'])}
+        """)
+        for ic_name, btn in self._nav_arrows:
+            btn.setIcon(icons.lucide_icon(ic_name, t["tx2"], 15))
+            btn.setStyleSheet(
+                "QToolButton{background:transparent;border:none;border-radius:7px;padding:0;}"
+                f"QToolButton:hover{{background:{hv};}}"
+                f"QToolButton:pressed{{background:{pr};}}"
+            )
+        picker_qss = (
+            f"QPushButton{{background:transparent;color:{t['tx']};border:none;"
+            f"border-radius:7px;padding:0 6px;font-size:16px;font-weight:700;"
+            f"font-family:'Segoe UI','Microsoft YaHei UI';}}"
+            f"QPushButton:hover{{background:{hv};color:{t['tx']};}}"
+            f"QPushButton:pressed{{background:{t['btn_primary']};color:#ffffff;}}"
+        )
+        self.year_btn.setStyleSheet(picker_qss)
+        self.month_btn.setStyleSheet(picker_qss)
+        today_bg = "rgba(59,130,246,36)" if is_dark else "rgba(37,99,235,24)"
+        today_fg = "#93c5fd" if is_dark else "#1d4ed8"
+        self.today_btn.setStyleSheet(
+            f"QPushButton{{background:{today_bg};color:{today_fg};border:none;"
+            f"border-radius:7px;font-size:12px;font-weight:600;}}"
+            f"QPushButton:hover{{background:{t['btn_primary']};color:#ffffff;}}"
+            f"QPushButton:pressed{{background:{t['btn_primary_hover']};color:#ffffff;}}"
+        )
+        self.info.setStyleSheet(f"color:{t['tx']};font-size:13px;font-weight:500;background:transparent;border:none;")
+        self._leg_lbl.setStyleSheet(f"color:{t['tx3']};font-size:11px;background:transparent;border:none;")
+        self.cal.set_theme(self._theme)
+        self._style_header()
+        for picker in (self._year_picker, self._month_picker):
+            if picker is not None:
+                self._style_calendar_picker(picker)
 
     def _head_btn(self, text, tip, checkable=False):
         b = QToolButton(self.head)
@@ -604,9 +713,10 @@ class CalendarWindow(QWidget):
         return b
 
     def _sync_pin_icon(self, on):
-        """钉选中=蓝图标，未选=灰图标；checked 与置顶标志同源（同任务清单 R88）。"""
+        """钉选中=蓝图标，未选=次文本灰图标；checked 与置顶标志同源（同任务清单 R88）。"""
+        t = G.tokens(getattr(self, "_theme", "dark"))
         self.btn_pin.setChecked(on)
-        self.btn_pin.setIcon(icons.lucide_icon("pin", "#60a5fa" if on else "#9ca3af", 14))   # R137：日历钉与任务清单钉同源（lucide pin 14px 同色板）
+        self.btn_pin.setIcon(icons.lucide_icon("pin", t["accent"] if on else t["tx2"], 14))
 
     def toggle_pin(self):
         on = not self._pinned
@@ -614,25 +724,36 @@ class CalendarWindow(QWidget):
         C.set_topmost(self, on)                    # R150：Win32 换 Z 序句柄不重建零闪烁（原 setWindowFlag+show 必闪，用户点名）
         self._sync_pin_icon(on)
 
+    def _style_calendar_picker(self, popup):
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        bg = "#1c1e24" if is_dark else "#ffffff"
+        bd = "rgba(255,255,255,22)" if is_dark else "rgba(58,80,138,42)"
+        hv = "rgba(255,255,255,18)" if is_dark else "rgba(15,23,42,14)"
+        popup.set_theme(self._theme)
+        popup.setStyleSheet(f"""
+        QFrame#calPicker {{ background:{bg}; border:1px solid {bd}; border-radius:8px; }}
+        QLabel {{ background:transparent; color:{t['tx2']}; font-family:'Segoe UI','Microsoft YaHei UI';
+          font-size:12px; font-weight:600; }}
+        QToolButton#calPickerNav {{ background:transparent; color:{t['tx2']}; border:none;
+          border-radius:6px; min-width:28px; max-width:28px; min-height:28px; max-height:28px; }}
+        QToolButton#calPickerNav:hover {{ background:{hv}; color:{t['tx']}; }}
+        QToolButton#calPickerCell {{ background:transparent; color:{t['tx']}; border:none;
+          border-radius:6px; min-width:46px; max-width:46px; min-height:32px; max-height:32px;
+          padding:0 3px; font-family:'Segoe UI','Microsoft YaHei UI'; font-size:12px; }}
+        QToolButton#calPickerCell:hover {{ background:{hv}; color:{t['tx']}; }}
+        QToolButton#calPickerCell:checked {{ background:{t['btn_primary']}; color:#ffffff; font-weight:600; }}
+        QToolButton#calPickerCell:disabled {{ color:{t['tx3']}; }}
+        """)
+        if popup is self._year_picker and hasattr(self, "_year_picker_prev"):
+            self._year_picker_prev.setIcon(icons.lucide_icon("chevron-left", t["tx2"], 14))
+            self._year_picker_next.setIcon(icons.lucide_icon("chevron-right", t["tx2"], 14))
+
     def _new_calendar_picker(self):
-        popup = _CalendarPicker(self, Qt.Popup | Qt.FramelessWindowHint)
+        popup = _CalendarPicker(self, Qt.Popup | Qt.FramelessWindowHint, theme=self._theme)
         popup.setObjectName("calPicker")
         popup.setAttribute(Qt.WA_TranslucentBackground, True)  # 仅供圆角外轮廓透明；面板内容使用实色底
-        popup.setStyleSheet("""
-        QFrame#calPicker { background:__CAL_PICKER_BG__; border:1px solid rgba(255,255,255,18);
-          border-radius:8px; }
-        QLabel { background:transparent; color:#9ca3af; font-family:'Microsoft YaHei UI';
-          font-size:12px; font-weight:600; }
-        QToolButton#calPickerNav { background:transparent; color:#9ca3af; border:none;
-          border-radius:6px; min-width:28px; max-width:28px; min-height:28px; max-height:28px; }
-        QToolButton#calPickerNav:hover { background:rgba(255,255,255,18); color:#ffffff; }
-        QToolButton#calPickerCell { background:transparent; color:#e5e7eb; border:none;
-          border-radius:6px; min-width:46px; max-width:46px; min-height:32px; max-height:32px;
-          padding:0 3px; font-family:'Microsoft YaHei UI'; font-size:12px; }
-        QToolButton#calPickerCell:hover { background:rgba(255,255,255,18); color:#ffffff; }
-        QToolButton#calPickerCell:checked { background:#3b82f6; color:#ffffff; font-weight:600; }
-        QToolButton#calPickerCell:disabled { color:#4b5563; }
-        """.replace("__CAL_PICKER_BG__", C.UI_POPUP_BG))
+        self._style_calendar_picker(popup)
         return popup
 
     def _picker_header(self, popup, title, arrows=False):
@@ -828,11 +949,14 @@ class CalendarWindow(QWidget):
 
     def _style_header(self):
         from PySide6.QtGui import QTextCharFormat
+        is_dark = (getattr(self, "_theme", "dark") == "dark")
+        wknd_c = "#e08e8e" if is_dark else "#e11d48"
+        wkdy_c = "#9aa1b3" if is_dark else "#475569"
         for dow, weekend in ((Qt.Monday, False), (Qt.Tuesday, False), (Qt.Wednesday, False),
                              (Qt.Thursday, False), (Qt.Friday, False), (Qt.Saturday, True),
                              (Qt.Sunday, True)):
             hf = QTextCharFormat()
-            hf.setForeground(QColor("#e08e8e" if weekend else "#9aa1b3"))
+            hf.setForeground(QColor(wknd_c if weekend else wkdy_c))
             hf.setFontPointSize(11)
             self.cal.setWeekdayTextFormat(dow, hf)
 
@@ -850,15 +974,16 @@ class CalendarWindow(QWidget):
 
 # ---------- 全局基准：模态卡片对话（R91，MASTER §4 模态卡片） ----------
 class CardDialog(QDialog):
-    """无边框半透模态对话壳：徽章标题栏（兼拖动把手）＋ ×/Esc 关闭，
-    内容区由子类填 self.content_lay。模态短生命周期不带钉；插件窗壳语言的对话版。"""
+    """无边框光学模态对话壳：徽章标题栏（兼拖动把手）＋ ×/Esc 关闭，支持浅/深光学双主题同步。"""
 
-    def __init__(self, glyph, title, subtitle="", on_top=True, parent=None):
+    def __init__(self, glyph, title, subtitle="", on_top=True, parent=None, theme="dark"):
         super().__init__(parent)
         self.setWindowTitle(f"{C.APP_NAME} · {title}")
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setWindowFlags(C.utility_window_flags(on_top))
         self._drag_off = None
+        self._glyph = glyph
+        self._theme = "light" if theme == "light" else "dark"
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 12, 12, 12)     # 四边留白给自绘阴影
         root.setSpacing(0)
@@ -871,8 +996,8 @@ class CardDialog(QDialog):
         self.body.setGraphicsEffect(_shadow)
         root.addWidget(self.body)
         bl = QVBoxLayout(self.body)
-        bl.setContentsMargins(12, 8, 12, 12)
-        bl.setSpacing(8)
+        bl.setContentsMargins(14, 10, 14, 14)
+        bl.setSpacing(10)
         # 标题栏（拖动把手）：徽章 + 标题 + 副标 + ×
         self.head = QWidget(self.body)
         self.head.setFixedHeight(34)
@@ -880,53 +1005,102 @@ class CardDialog(QDialog):
         hl = QHBoxLayout(self.head)
         hl.setContentsMargins(2, 0, 0, 0)
         hl.setSpacing(8)
-        badge = QLabel(glyph, self.head)
-        badge.setFixedSize(22, 22)
-        badge.setAlignment(Qt.AlignCenter)
-        badge.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
-                            " stop:0 #60a5fa, stop:1 #2563eb); color:#ffffff;"
-                            " font-size:11px; font-weight:700; border-radius:7px;")
-        hl.addWidget(badge)
+        self._badge = QLabel(self.head)
+        self._badge.setFixedSize(26, 26)
+        self._badge.setAlignment(Qt.AlignCenter)
+        hl.addWidget(self._badge)
         self.title = QLabel(title, self.head)
-        self.title.setStyleSheet("color:#f9fafb; font-size:14px; font-weight:600;"
-                                 " background:transparent;")
         hl.addWidget(self.title)
+        self._sub_lbl = None
         if subtitle:
-            sub = QLabel(subtitle, self.head)
-            sub.setStyleSheet("color:#6b7280; font-size:11px; background:transparent;")
-            hl.addWidget(sub)
+            self._sub_lbl = QLabel(subtitle, self.head)
+            hl.addWidget(self._sub_lbl)
         hl.addStretch()
         add_minimize_button(self, hl, 26)
-        x = QToolButton(self.head)
-        x.setIcon(icons.lucide_icon("x", "#9ca3af", 16))          # R149：18→16 全局同尺寸（「其他弹窗叉同时改」）
-        x.setIconSize(QSize(16, 16))
-        x.setToolTip("关闭（Esc）")
-        x.setFixedSize(26, 26)
-        x.setCursor(Qt.PointingHandCursor)
-        x.clicked.connect(self.reject)
-        hl.addWidget(x)
+        self._close_btn = QToolButton(self.head)
+        self._close_btn.setIconSize(QSize(16, 16))
+        self._close_btn.setToolTip("关闭（Esc）")
+        self._close_btn.setFixedSize(26, 26)
+        self._close_btn.setCursor(Qt.PointingHandCursor)
+        self._close_btn.clicked.connect(self.reject)
+        hl.addWidget(self._close_btn)
         bl.addWidget(self.head)
         self.content_lay = QVBoxLayout()
         self.content_lay.setSpacing(8)
         bl.addLayout(self.content_lay, 1)
-        self.setStyleSheet(f"""
-        QFrame#cardBody {{ background:{C.UI_BG_CARD}; border-radius:{C.UI_RADIUS}px;
-          border:1px solid {C.UI_BORDER}; }}
-        QLabel {{ background:transparent; color:{C.UI_TEXT}; font-family:'Microsoft YaHei UI'; }}
-        QToolButton {{ background:transparent; border:none; color:{C.UI_TEXT2};
+        self._card_base_qss = ""
+        self.apply_theme(self._theme)
+
+    def _build_card_qss(self, theme):
+        t = G.tokens(theme)
+        is_dark = t["is_dark"]
+        btn_bg = "rgba(255,255,255,14)" if is_dark else "#e6ecf7"
+        btn_hv = "rgba(255,255,255,24)" if is_dark else "#d8e1f0"
+        tb_hv = "rgba(255,255,255,22)" if is_dark else "rgba(15,23,42,16)"
+        return f"""
+        QFrame#cardBody {{ background:{t['window_css']}; border-radius:10px;
+          border:1px solid {t['group_border_css']}; }}
+        QLabel {{ background:transparent; color:{t['tx']}; font-size:13px;
+          font-family:'Segoe UI','Microsoft YaHei UI'; }}
+        QToolButton {{ background:transparent; border:none; color:{t['tx2']};
           font-size:13px; padding:2px 6px; border-radius:6px; }}
-        QToolButton:hover {{ background:rgba(255,255,255,26); color:{C.UI_TEXT}; }}
-        QPushButton {{ background:rgba(255,255,255,16); border:none; border-radius:8px;
-          color:{C.UI_TEXT}; padding:7px 16px; font-size:12.5px;
-          font-family:'Microsoft YaHei UI'; }}
-        QPushButton:hover {{ background:rgba(255,255,255,28); }}
-        QPushButton#primary {{ background:{C.UI_ACCENT}; color:#ffffff; font-weight:600; }}
-        QPushButton#primary:hover {{ background:{C.UI_BADGE_TO}; }}
-        QPlainTextEdit {{ background:rgba(255,255,255,10);
-          border:1px solid {C.UI_ACCENT_BORDER}; border-radius:10px; color:{C.UI_TEXT};
-          padding:8px 10px; font-size:13px; font-family:'Microsoft YaHei UI';
-          selection-background-color:rgba(59,130,246,90); }}
-        """)
+        QToolButton:hover {{ background:{tb_hv}; color:{t['tx']}; }}
+        QPushButton {{ background:{btn_bg}; border:none; border-radius:8px;
+          color:{t['tx']}; padding:7px 16px; font-size:12px;
+          font-family:'Segoe UI','Microsoft YaHei UI'; }}
+        QPushButton:hover {{ background:{btn_hv}; }}
+        QPushButton#primary {{ background:{t['btn_primary']}; color:#ffffff; font-weight:600; }}
+        QPushButton#primary:hover {{ background:{t['btn_primary_hover']}; }}
+        QPlainTextEdit, QLineEdit {{ background:{t['input_bg_css']};
+          border:1px solid {t['input_border_css']}; border-radius:8px; color:{t['tx']};
+          padding:7px 10px; font-size:13px; font-family:'Segoe UI','Microsoft YaHei UI';
+          selection-background-color:rgba(37,99,235,100); }}
+        QPlainTextEdit:focus, QLineEdit:focus {{ border-color:{t['accent']}; }}
+        {G.tooltip_qss(t['name'])}
+        """
+
+    def apply_theme(self, theme="dark"):
+        self._theme = "light" if theme == "light" else "dark"
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        _ic_map = {"设": ("settings", "#2563eb"), "传": ("smartphone", "#2563eb"),
+                   "位": ("toast-position", "#2563eb"), "键": ("keyboard", "#6366f1"),
+                   "码": ("qr-code", "#0891b2"), "存": ("folder", "#2563eb"),
+                   "投": ("airplay", "#4f46e5"), "剪": ("film", "#ea580c"),
+                   "文": ("scan-text", "#d97706"), "历": ("history", "#6366f1")}
+        _ic_spec = _ic_map.get(self._glyph)
+        if _ic_spec:
+            _bc = QColor(_ic_spec[1])
+            self._badge.setStyleSheet(
+                f"background:rgba({_bc.red()},{_bc.green()},{_bc.blue()},{46 if is_dark else 28}); border-radius:7px;")
+            self._badge.setPixmap(icons.lucide(_ic_spec[0], "#60a5fa" if is_dark else _ic_spec[1], 14, sw=2.0))
+        else:
+            self._badge.setText(self._glyph)
+            self._badge.setStyleSheet(
+                "background:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #60a5fa, stop:1 #2563eb);"
+                " color:#ffffff; font-size:11px; font-weight:700; border-radius:7px;")
+        self.title.setStyleSheet(f"color:{t['tx']}; font-size:15px; font-weight:700; background:transparent;")
+        if self._sub_lbl is not None:
+            self._sub_lbl.setStyleSheet(f"color:{t['tx3']}; font-size:11px; background:transparent;")
+        self._close_btn.setIcon(icons.lucide_icon("x", t["tx2"], 16, sw=1.9))
+        if hasattr(self, "btn_minimize") and self.btn_minimize is not None:
+            hv = "rgba(255,255,255,20)" if is_dark else "rgba(15,23,42,16)"
+            pr = "rgba(255,255,255,30)" if is_dark else "rgba(15,23,42,26)"
+            self.btn_minimize.setStyleSheet(
+                "QToolButton#windowMinimizeButton{background:transparent;border:none;padding:0;border-radius:6px;}"
+                f"QToolButton#windowMinimizeButton:hover{{background:{hv};}}"
+                f"QToolButton#windowMinimizeButton:pressed{{background:{pr};}}")
+            if hasattr(self.btn_minimize, "set_theme"):
+                self.btn_minimize.set_theme(self._theme)
+            else:
+                self.btn_minimize.setIcon(icons.lucide_icon("minus", t["tx2"], 16, sw=1.9))
+        eff = self.body.graphicsEffect()
+        if isinstance(eff, QGraphicsDropShadowEffect):
+            eff.setColor(QColor(0, 0, 0, 130) if is_dark else QColor(36, 54, 108, 62))
+        if hasattr(self, "_crisp_shadow") and hasattr(self._crisp_shadow, "set_theme"):
+            self._crisp_shadow.set_theme(self._theme)
+        self._card_base_qss = self._build_card_qss(self._theme)
+        self.setStyleSheet(self._card_base_qss)
 
     def eventFilter(self, obj, ev):
         if obj is self.head:                         # 标题栏拖动（同插件窗）
@@ -942,6 +1116,29 @@ class CardDialog(QDialog):
                 return True
         return super().eventFilter(obj, ev)
 
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        app = QGuiApplication.instance()
+        if app is not None and app.platformName().lower() == "offscreen":
+            self.setWindowOpacity(1.0)
+            return
+        if getattr(self, "_fade_anim", None) is None:
+            self._fade_anim = QPropertyAnimation(self, b"windowOpacity", self)
+            self._fade_anim.setDuration(120)
+            self._fade_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._fade_anim.stop()
+        self.setWindowOpacity(0.0)
+        self._fade_anim.setStartValue(0.0)
+        self._fade_anim.setEndValue(1.0)
+        self._fade_anim.start()
+
+    def hideEvent(self, ev):
+        anim = getattr(self, "_fade_anim", None)
+        if anim is not None:
+            anim.stop()
+        self.setWindowOpacity(1.0)
+        super().hideEvent(ev)
+
     def keyPressEvent(self, ev):
         if ev.key() == Qt.Key_Escape:
             self.reject()                            # 无边框窗：Esc 即关
@@ -952,13 +1149,12 @@ class CardDialog(QDialog):
 class ToastPositionDialog(CardDialog):
     positionSelected = Signal(str)
 
-    def __init__(self, corner, parent=None):
-        super().__init__("位", "提示位置", parent=parent)
+    def __init__(self, corner, parent=None, theme="dark"):
+        super().__init__("位", "提示位置", parent=parent, theme=theme)
         self.setFixedWidth(360)
-        description = QLabel("选择提示出现的位置，点击后立即保存。", self.body)
-        description.setWordWrap(True)
-        description.setStyleSheet(f"color:{C.UI_TEXT2};font-size:12px;")
-        self.content_lay.addWidget(description)
+        self._desc_lbl = QLabel("选择提示出现的位置，点击后立即保存。", self.body)
+        self._desc_lbl.setWordWrap(True)
+        self.content_lay.addWidget(self._desc_lbl)
         grid = QGridLayout()
         grid.setSpacing(8)
         self.buttons = {}
@@ -972,11 +1168,6 @@ class ToastPositionDialog(CardDialog):
             button.setMinimumHeight(54)
             button.setCursor(Qt.PointingHandCursor)
             button.setAccessibleName(label)
-            button.setStyleSheet(
-                f"QPushButton{{border:1px solid {C.UI_BORDER};}}"
-                f"QPushButton:checked{{background:{C.UI_ACCENT};color:white;border-color:{C.UI_ACCENT};}}"
-                f"QPushButton:checked:hover{{background:{C.UI_BADGE_TO};}}"
-                f"QPushButton:focus{{border-color:{C.UI_ACCENT_BORDER};}}")
             button.clicked.connect(lambda _=False, value=key: self.positionSelected.emit(value))
             self.group.addButton(button)
             self.buttons[key] = button
@@ -984,45 +1175,138 @@ class ToastPositionDialog(CardDialog):
         self.content_lay.addLayout(grid)
         self.info = QLabel("文字提示与截图完成卡片使用同一位置。", self.body)
         self.info.setWordWrap(True)
-        self.info.setStyleSheet(f"color:{C.UI_TEXT2};font-size:11px;")
         self.content_lay.addWidget(self.info)
         footer = QHBoxLayout()
         footer.addStretch()
         done = QPushButton("完成", self.body)
+        done.setObjectName("primary")
         done.setAutoDefault(False)
         done.setCursor(Qt.PointingHandCursor)
         done.clicked.connect(self.accept)
         footer.addWidget(done)
         self.content_lay.addLayout(footer)
         self.set_corner(corner)
+        self.apply_theme(self._theme)
+
+    def apply_theme(self, theme="dark"):
+        super().apply_theme(theme)
+        if not hasattr(self, "buttons"):
+            return
+        t = G.tokens(self._theme)
+        self._desc_lbl.setStyleSheet(f"color:{t['tx2']};font-size:12px;background:transparent;")
+        self.info.setStyleSheet(f"color:{t['tx2']};font-size:11px;background:transparent;")
+        btn_qss = (
+            f"QPushButton{{background:{t['input_bg_css']};color:{t['tx']};"
+            f"border:1px solid {t['input_border_css']};border-radius:8px;font-size:13px;font-weight:500;}}"
+            f"QPushButton:hover{{border-color:{t['accent']};}}"
+            f"QPushButton:checked{{background:{t['btn_primary']};color:#ffffff;"
+            f"border-color:{t['btn_primary']};font-weight:600;}}"
+            f"QPushButton:checked:hover{{background:{t['btn_primary_hover']};}}"
+            f"QPushButton:focus{{border:1.5px solid {t['accent']};}}"
+        )
+        for button in self.buttons.values():
+            button.setStyleSheet(btn_qss)
 
     def set_corner(self, corner):
         self.buttons.get(corner, self.buttons["bottom_right"]).setChecked(True)
 
 
 class _PhoneReceiveSwitch(QAbstractButton):
-    def __init__(self, parent):
+    def __init__(self, parent, theme="dark"):
         super().__init__(parent)
+        self._theme = "light" if theme == "light" else "dark"
         self.setCheckable(True)
-        self.setFixedSize(52, 36)
+        self.setFixedSize(48, 30)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName("接收手机图片")
         self.setToolTip("开启后常驻接收；关闭设置窗口不会停止接收")
 
+    def set_theme(self, theme="dark"):
+        self._theme = "light" if theme == "light" else "dark"
+        self.update()
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(QPen(QColor(C.UI_BADGE_FROM if self.isChecked() else C.UI_TEXT2), 1))
-        painter.setBrush(QColor(C.UI_BADGE_TO if self.isChecked() else C.UI_POPUP_BG))
-        painter.drawRoundedRect(QRect(4, 6, 44, 24), 12, 12)
+        is_dark = (self._theme == "dark")
+        checked = self.isChecked()
+        track = QColor("#2563eb" if not is_dark else "#3b82f6") if checked else QColor("#cbd5e1" if not is_dark else "#2d3344")
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(C.LIGHT['card']))
-        painter.drawEllipse(QRect(27 if self.isChecked() else 7, 9, 18, 18))
+        painter.setBrush(track)
+        painter.drawRoundedRect(QRectF(4, 4, 40, 22), 11, 11)
+        painter.setBrush(QColor("#ffffff"))
+        painter.drawEllipse(QRectF(24 if checked else 6, 6, 18, 18))
         if self.hasFocus():
             painter.setBrush(Qt.NoBrush)
-            painter.setPen(QPen(QColor(C.UI_BADGE_FROM), 2))
-            painter.drawRoundedRect(QRect(1, 2, 50, 32), 10, 10)
+            painter.setPen(QPen(QColor("#60a5fa"), 1.6))
+            painter.drawRoundedRect(QRectF(1.5, 1.5, 45, 27), 12.5, 12.5)
+
+
+class _MonitorCornerChoice(QPushButton):
+    """R318 迷你显示器图形化 Toast 方位选择器（对齐 Demo，浅深双主题自动同步）。"""
+
+    def __init__(self, corner_key, label, parent=None, theme="light"):
+        super().__init__(label, parent)
+        self.corner_key = corner_key
+        self._label_text = label
+        self._theme = "light" if theme == "light" else "dark"
+        self.setCheckable(True)
+        self.setAutoDefault(False)
+        self.setFixedHeight(74)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMouseTracking(True)
+        self.setAccessibleName(label)
+
+    def set_theme(self, theme="light"):
+        self._theme = "light" if theme == "light" else "dark"
+        self.update()
+
+    def enterEvent(self, e):
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.update()
+        super().leaveEvent(e)
+
+    def paintEvent(self, ev):
+        t = G.tokens(self._theme)
+        checked = self.isChecked()
+        hovered = self.underMouse()
+        dpr = self.devicePixelRatioF()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+
+        fill = t["accent_soft_q"] if checked else (
+            QColor(t["choice_hover_css"]) if hovered else QColor(t["choice_bg_css"]))
+        bd = QColor(t["accent"]) if checked else (
+            t["card_border_hover"] if hovered else t["card_border_frost"])
+        G.paint_crisp_rect(p, r, 10, fill, border=bd, dpr=dpr)
+
+        mw, mh = 42.0, 27.0
+        mx = round(r.center().x() - mw / 2)
+        my = round(r.top() + 10.0)
+        mon = QRectF(mx, my, mw, mh)
+        p.setPen(QPen(QColor(t["accent"] if checked else t["tx2"]), 1.4))
+        p.setBrush(QColor(t["window_css"]))
+        p.drawRoundedRect(mon, 4, 4)
+        p.drawLine(QPointF(mon.center().x(), mon.bottom()), QPointF(mon.center().x(), mon.bottom() + 4))
+        p.drawLine(QPointF(mon.center().x() - 7, mon.bottom() + 4), QPointF(mon.center().x() + 7, mon.bottom() + 4))
+
+        tw, th = 12.0, 7.0
+        tx = mon.left() + 3.5 if self.corner_key.endswith("left") else mon.right() - tw - 3.5
+        ty = mon.top() + 3.5 if self.corner_key.startswith("top") else mon.bottom() - th - 3.5
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(t["accent"] if checked else t["tx3"]))
+        p.drawRoundedRect(QRectF(tx, ty, tw, th), 2, 2)
+
+        f = G.crisp_font(12, QFont.DemiBold if checked else QFont.Normal)
+        p.setFont(f)
+        p.setPen(QColor(t["accent"] if checked else t["tx2"]))
+        p.drawText(QRectF(r.left(), mon.bottom() + 7, r.width(), 18), Qt.AlignCenter, self._label_text)
+        p.end()
 
 
 class AppSettingsDialog(CardDialog):
@@ -1030,22 +1314,31 @@ class AppSettingsDialog(CardDialog):
     positionSelected = Signal(str)
     cursorSelected = Signal(str)
     autostartToggled = Signal(bool)
+    glassToggled = Signal(bool)
     taskNudgeChanged = Signal(dict)
 
     def __init__(self, settings, autostart=False, parent=None):
-        super().__init__("设", "设置", parent=parent)
+        theme = settings.get("theme", "light")
+        super().__init__("设", "设置", parent=parent, theme=theme)
         from polished_controls import crisp_window_shadow
         crisp_window_shadow(self, self.body)
+        if hasattr(self, "_crisp_shadow"):
+            self._crisp_shadow.set_theme(self._theme)
         self.setWindowModality(Qt.NonModal)
-        self.setFixedWidth(480)
+        self.setFixedWidth(500)
         screen = self.screen() or QGuiApplication.primaryScreen()
-        height = min(560, screen.availableGeometry().height() - 48) if screen else 560
-        self.resize(480, max(340, height))
-        self.setMinimumHeight(340)
+        height = min(590, screen.availableGeometry().height() - 48) if screen else 590
+        self.resize(500, max(360, height))
+        self.setMinimumHeight(360)
+
+        self._section_labels = []
+        self._muted_labels = []
+        self._cursor_icon_specs = {}
 
         scroll = QScrollArea(self.body)
         self.settings_scroll = scroll
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setFrameShape(QFrame.NoFrame)
         content = QWidget()
         layout = QVBoxLayout(content)
@@ -1053,27 +1346,15 @@ class AppSettingsDialog(CardDialog):
         layout.setSpacing(12)
         scroll.setWidget(content)
         self.content_lay.addWidget(scroll, 1)
-        self.setStyleSheet(self.styleSheet() + f"""
-        QScrollArea, QScrollArea > QWidget > QWidget {{background:transparent;border:none;}}
-        QFrame#settingsGroup {{background:rgba(255,255,255,7);border:1px solid {C.UI_BORDER};border-radius:10px;}}
-        QPushButton#settingChoice {{background:rgba(255,255,255,9);border:1px solid transparent;padding:6px 10px;}}
-        QPushButton#settingChoice:hover {{background:rgba(255,255,255,20);}}
-        QPushButton#settingChoice:checked {{background:rgba(59,130,246,35);border-color:{C.UI_ACCENT};}}
-        QPushButton#settingChoice:focus {{border-color:{C.UI_ACCENT_BORDER};}}
-        QScrollBar:vertical {{background:transparent;width:5px;margin:2px 0;}}
-        QScrollBar::handle:vertical {{background:#4b5260;border-radius:2px;min-height:24px;}}
-        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{height:0;}}
-        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{background:transparent;}}
-        """)
 
         def section(title):
             frame = QFrame(content)
             frame.setObjectName("settingsGroup")
             group = QVBoxLayout(frame)
-            group.setContentsMargins(12, 10, 12, 12)
-            group.setSpacing(8)
+            group.setContentsMargins(14, 12, 14, 13)
+            group.setSpacing(10)
             label = QLabel(title, frame)
-            label.setStyleSheet(f"color:{C.UI_TEXT};font-size:12.5px;font-weight:600;")
+            self._section_labels.append(label)
             group.addWidget(label)
             layout.addWidget(frame)
             return frame, group
@@ -1082,10 +1363,10 @@ class AppSettingsDialog(CardDialog):
         row = QHBoxLayout()
         row.setSpacing(12)
         text = QVBoxLayout()
-        text.setSpacing(3)
+        text.setSpacing(2)
         text.addWidget(QLabel("快捷键", frame))
         detail = QLabel("全局快捷键与截图工具键", frame)
-        detail.setStyleSheet(f"color:{C.UI_TEXT2};font-size:11px;")
+        self._muted_labels.append(detail)
         text.addWidget(detail)
         row.addLayout(text, 1)
         hotkeys = QPushButton("编辑快捷键", frame)
@@ -1094,9 +1375,10 @@ class AppSettingsDialog(CardDialog):
         hotkeys.clicked.connect(lambda: self.hotkeysRequested.emit())
         row.addWidget(hotkeys)
         general.addLayout(row)
+
         row = QHBoxLayout()
         row.addWidget(QLabel("开机自启动", frame), 1)
-        self.autostart_button = _PhoneReceiveSwitch(frame)
+        self.autostart_button = _PhoneReceiveSwitch(frame, theme=self._theme)
         self.autostart_button.setAccessibleName("开机自启动")
         self.autostart_button.setToolTip("登录 Windows 后自动启动简截")
         self.autostart_button.setChecked(autostart)
@@ -1104,24 +1386,36 @@ class AppSettingsDialog(CardDialog):
         row.addWidget(self.autostart_button)
         general.addLayout(row)
 
+        row = QHBoxLayout()
+        gtxt = QVBoxLayout()
+        gtxt.setSpacing(2)
+        gtxt.addWidget(QLabel("微透液态玻璃（Win11 Acrylic）", frame))
+        gdesc = QLabel("默认开启，呈现微透光学玻璃质感；关闭后切换为纯实底釉面", frame)
+        gdesc.setWordWrap(True)
+        self._muted_labels.append(gdesc)
+        gtxt.addWidget(gdesc)
+        row.addLayout(gtxt, 1)
+        self.glass_button = _PhoneReceiveSwitch(frame, theme=self._theme)
+        self.glass_button.setAccessibleName("光学玻璃质感")
+        self.glass_button.setToolTip("开启 Win11 硬件微透液态玻璃（配合 FreeType 兼顾通透与字体平滑）；关闭则切换为纯实底釉面")
+        self.glass_button.setChecked(bool(settings.get("liquid_glass", C.DEFAULTS.get("liquid_glass", True))))
+        self.glass_button.toggled.connect(self.glassToggled.emit)
+        row.addWidget(self.glass_button)
+        general.addLayout(row)
+
         frame, positions = section("Toast 提示位置")
-        grid = QGridLayout()
-        grid.setSpacing(8)
+        pos_row = QHBoxLayout()
+        pos_row.setSpacing(8)
         self.position_buttons = {}
         self.position_group = QButtonGroup(self)
         self.position_group.setExclusive(True)
-        for index, (key, label) in enumerate(C.TOAST_CORNERS):
-            button = QPushButton(("↖", "↗", "↙", "↘")[index] + "  " + label, frame)
-            button.setObjectName("settingChoice")
-            button.setAutoDefault(False)
-            button.setCheckable(True)
-            button.setMinimumHeight(36)
-            button.setCursor(Qt.PointingHandCursor)
+        for key, label in C.TOAST_CORNERS:
+            button = _MonitorCornerChoice(key, label, frame, theme=self._theme)
             button.clicked.connect(lambda _=False, value=key: self.positionSelected.emit(value))
             self.position_group.addButton(button)
             self.position_buttons[key] = button
-            grid.addWidget(button, index // 2, index % 2)
-        positions.addLayout(grid)
+            pos_row.addWidget(button, 1)
+        positions.addLayout(pos_row)
         self.set_corner(settings.get("toast_corner", "bottom_right"))
 
         from jj_variant import LITE
@@ -1141,55 +1435,99 @@ class AppSettingsDialog(CardDialog):
         self.cursor_group = QButtonGroup(self)
         self.cursor_group.setExclusive(True)
         for key, label, icon in C.SHOT_CURSOR_STYLES:
-            button = QPushButton(label, frame)
+            button = QPushButton("  " + label, frame)
             button.setObjectName("settingChoice")
-            button.setIcon(icons.lucide_icon(icon, C.UI_TEXT, 20))
-            button.setIconSize(QSize(20, 20))
+            button.setIconSize(QSize(18, 18))
             button.setAutoDefault(False)
             button.setCheckable(True)
-            button.setMinimumHeight(48)
+            button.setMinimumHeight(44)
             button.setCursor(C.shot_selection_cursor({"shot_cursor": key}))
             button.clicked.connect(lambda _=False, value=key: self.cursorSelected.emit(value))
             self.cursor_group.addButton(button)
             self.cursor_buttons[key] = button
+            self._cursor_icon_specs[key] = icon
             choices.addWidget(button, 1)
         cursors.addLayout(choices)
         detail = QLabel("默认使用十字指针；下次框选时生效。", frame)
-        detail.setStyleSheet(f"color:{C.UI_TEXT2};font-size:11px;")
+        self._muted_labels.append(detail)
         cursors.addWidget(detail)
         self.set_cursor(settings.get("shot_cursor", "crosshair"))
         layout.addStretch()
 
         self.info = QLabel("更改后自动保存，下次启动继续使用。", self.body)
         self.info.setWordWrap(True)
-        self.info.setStyleSheet(f"color:{C.UI_TEXT2};font-size:11px;")
+        self._muted_labels.append(self.info)
         self.content_lay.addWidget(self.info)
         footer = QHBoxLayout()
         footer.addStretch()
         done = QPushButton("完成", self.body)
+        done.setObjectName("primary")
         done.setAutoDefault(False)
         done.setCursor(Qt.PointingHandCursor)
         done.clicked.connect(self.accept)
         footer.addWidget(done)
         self.content_lay.addLayout(footer)
+        self.apply_theme(self._theme)
+
+    def apply_theme(self, theme="light"):
+        super().apply_theme(theme)
+        t = G.tokens(self._theme)
+        self.setStyleSheet(self._card_base_qss + f"""
+        QScrollArea, QScrollArea > QWidget > QWidget {{background:transparent;border:none;}}
+        QFrame#settingsGroup {{background:{t['group_bg_css']};border:1px solid {t['group_border_css']};border-radius:10px;}}
+        QPushButton#settingChoice {{background:{t['choice_bg_css']};color:{t['tx2']};
+          border:1px solid {t['group_border_css']};border-radius:8px;padding:6px 10px;font-size:12px;}}
+        QPushButton#settingChoice:hover {{background:{t['choice_hover_css']};color:{t['tx']};}}
+        QPushButton#settingChoice:checked {{background:{t['choice_checked_css']};color:{t['accent']};
+          border-color:{t['accent']};font-weight:600;}}
+        QPushButton#settingChoice:focus {{border-color:{t['accent']};}}
+        QScrollBar:vertical {{background:transparent;width:5px;margin:2px 0;}}
+        QScrollBar::handle:vertical {{background:{t['scroll_handle']};border-radius:2px;min-height:24px;}}
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{height:0;}}
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{background:transparent;}}
+        """)
+        for lb in getattr(self, "_section_labels", ()):
+            lb.setStyleSheet(f"color:{t['tx']};font-size:13px;font-weight:700;background:transparent;")
+        for lb in getattr(self, "_muted_labels", ()):
+            lb.setStyleSheet(f"color:{t['tx3']};font-size:11px;background:transparent;")
+        for sw in (getattr(self, "autostart_button", None), getattr(self, "glass_button", None)):
+            if sw is not None:
+                sw.set_theme(self._theme)
+        for btn in getattr(self, "position_buttons", {}).values():
+            btn.set_theme(self._theme)
+        for key, btn in getattr(self, "cursor_buttons", {}).items():
+            ic = self._cursor_icon_specs.get(key, "crosshair")
+            col = t["accent"] if btn.isChecked() else t["tx2"]
+            btn.setIcon(icons.lucide_icon(ic, col, 18, sw=1.9))
+        if getattr(self, "nudge_controls", None) is not None:
+            self.nudge_controls.apply_theme(self._theme)
 
     def set_corner(self, corner):
         self.position_buttons.get(corner, self.position_buttons["bottom_right"]).setChecked(True)
 
     def set_cursor(self, cursor):
         self.cursor_buttons.get(cursor, self.cursor_buttons["crosshair"]).setChecked(True)
+        t = G.tokens(self._theme)
+        for key, btn in getattr(self, "cursor_buttons", {}).items():
+            ic = self._cursor_icon_specs.get(key, "crosshair")
+            btn.setIcon(icons.lucide_icon(ic, t["accent"] if btn.isChecked() else t["tx2"], 18, sw=1.9))
 
     def set_autostart(self, enabled):
         blocked = self.autostart_button.blockSignals(True)
         self.autostart_button.setChecked(enabled)
         self.autostart_button.blockSignals(blocked)
 
+    def set_glass(self, enabled):
+        blocked = self.glass_button.blockSignals(True)
+        self.glass_button.setChecked(bool(enabled))
+        self.glass_button.blockSignals(blocked)
+
     def focus_nudges(self):
         if self.nudge_controls is not None:
             QTimer.singleShot(0, lambda: self.settings_scroll.ensureWidgetVisible(self.nudge_section))
 
 
-_PHONE_QR_SIDE = 192
+_PHONE_QR_SIDE = 128
 
 
 def _phone_shortcut_qr(url):
@@ -1218,118 +1556,80 @@ def _phone_shortcut_qr(url):
 
 
 class PhoneReceiveDialog(CardDialog):
-    """固定标签的连接表单和 iPhone / 安卓首次使用引导。"""
+    """宽屏左右分舱互传工作台：左栏发送＋最近互传一屏直达，右栏扫码配对＋快捷指令引导。"""
 
-    def __init__(self, config, on_toggle, on_save, on_allow, on_exchange=None):
+    def __init__(self, config, on_toggle, on_save, on_allow, on_exchange=None, theme="dark"):
         from phone_receive import SHORTCUT_URL, SHORTCUT_NAME
-        super().__init__("传", "简捷互传", "手机 ↔ 电脑 · 图片 / 文字 / 文件", on_top=False)
+        super().__init__("传", "简捷互传", "手机与电脑 · 图片 / 文字 / 文件", on_top=False, theme=theme)
         self.setWindowTitle("简捷互传")
         self._config = config
         self._on_toggle, self._on_save, self._on_allow = on_toggle, on_save, on_allow
         self._firewall_files = None
         self._fields = {}
-        self.setFixedWidth(704)
         screen = QGuiApplication.primaryScreen()
-        self.setFixedHeight(min(640, max(380, screen.availableGeometry().height() - 48)) if screen else 640)
-        self.setStyleSheet(self.styleSheet() + f"""
-        QLabel {{ font-size:12px; }}
-        QLabel#phoneSection {{ font-size:14px; font-weight:600; color:{C.UI_TEXT}; }}
-        QLabel#phoneStepTitle {{ font-size:12px; font-weight:600; color:{C.UI_TEXT}; }}
-        QLabel#phoneHint {{ font-size:11px; color:{C.UI_TEXT2}; }}
-        QLabel#phoneStatus {{ font-size:11px; font-weight:600; }}
-        QLabel#phoneStep {{ color:{C.UI_BADGE_FROM}; font-size:12px; font-weight:600; }}
-        QLabel#phoneFeedback {{ color:{C.UI_TEXT2}; font-size:11px; }}
-        QLabel#phoneFeedback[tone=error] {{ color:{C.UI_ERROR_TEXT}; }}
-        QFrame#phoneGroup {{ background:{C.UI_POPUP_BG}; border:none; border-radius:{C.UI_RADIUS}px; }}
-        QLineEdit {{ background:{C.UI_BG_CARD}; color:{C.UI_TEXT};
-          border:1px solid {C.UI_TEXT3}; border-radius:6px;
-          padding:4px 8px; font-size:12px; font-family:'Microsoft YaHei UI'; }}
-        QLineEdit:hover {{ border-color:{C.UI_TEXT2}; }}
-        QLineEdit:focus {{ border-color:{C.UI_BADGE_FROM}; }}
-        QLineEdit:disabled {{ color:{C.UI_TEXT2}; }}
-        QPushButton {{ background:{C.UI_BG_CARD}; border:1px solid {C.UI_TEXT3}; padding:4px 10px; border-radius:6px; }}
-        QPushButton:hover {{ background:{C.UI_POPUP_BG}; }}
-        QPushButton:pressed {{ background:{C.UI_ACCENT_BORDER}; }}
-        QPushButton:focus {{ border-color:{C.UI_BADGE_FROM}; }}
-        QPushButton:disabled {{ color:{C.UI_TEXT2}; border-color:{C.UI_BORDER}; }}
-        QPushButton#phoneSave {{ background:{C.UI_BADGE_TO}; color:{C.LIGHT['card']};
-          border-color:{C.UI_BADGE_TO}; font-weight:600; }}
-        QPushButton#phoneSave:disabled {{ background:{C.UI_POPUP_BG}; color:{C.UI_TEXT2}; border-color:{C.UI_BORDER}; }}
-        QPushButton#phoneSave:focus {{ border-color:{C.UI_BADGE_FROM}; }}
-        QPushButton#phoneCopy {{ background:transparent; border:none; color:{C.UI_TEXT2}; }}
-        QPushButton#phoneCopy:hover {{ background:{C.UI_BG_CARD}; color:{C.UI_TEXT}; }}
-        QPushButton#phoneCopy:focus {{ border:1px solid {C.UI_BADGE_FROM}; }}
-        QPushButton#phoneHelp {{ background:transparent; border:none; color:{C.UI_TEXT2};
-          padding:2px 4px; text-align:right; font-size:11px; }}
-        QPushButton#phoneHelp:hover {{ color:{C.UI_TEXT}; }}
-        QPushButton#phoneHelp:focus {{ border:1px solid {C.UI_BADGE_FROM}; }}
-        QPushButton#phonePlatform {{ background:transparent; color:{C.UI_TEXT2};
-          border:1px solid {C.UI_TEXT3}; font-size:11px; padding:2px 8px; }}
-        QPushButton#phonePlatform:checked {{ background:{C.UI_BADGE_TO}; color:{C.LIGHT['card']};
-          border-color:{C.UI_BADGE_TO}; }}
-        QPushButton#phonePlatform:focus {{ border-color:{C.UI_BADGE_FROM}; }}
-        QFrame#phoneFooter {{ background:transparent; border:none;
-          border-top:1px solid {C.UI_BORDER}; border-radius:0; }}
-        QLineEdit#phoneLink {{ font-size:10px; padding:2px 6px; }}
-        QPushButton#phoneLinkCopy {{ font-size:11px; padding:2px 6px; }}
-        QScrollArea#phoneScroll, QWidget#phonePage {{ background:transparent; border:none; }}
-        QScrollBar:vertical {{ background:{C.UI_BG_CARD}; width:8px; margin:0; }}
-        QScrollBar::handle:vertical {{ background:{C.UI_TEXT3}; border-radius:4px; min-height:24px; }}
-        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}
-        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background:none; }}
-        """)
-        # 样式挂在原生内容壳，保证滚动区内子控件也继承表单样式。
-        self.body.setStyleSheet(self.styleSheet())
-        # 标题栏继承壳结构，辅助文字改用可读的次文本令牌。
-        for label in self.head.findChildren(QLabel):
-            if label.text() == "手机 ↔ 电脑 · 图片 / 文字 / 文件":
-                label.setStyleSheet(f"color:{C.UI_TEXT2}; font-size:11px; background:transparent;")
+        avail = screen.availableGeometry() if screen else None
+        wide_w = 848 if on_exchange else 520
+        self.setFixedWidth(min(wide_w, max(460, avail.width() - 36)) if avail else wide_w)
+        self.setFixedHeight(min(596, max(420, avail.height() - 48)) if avail else 596)
 
+        # 右栏滚动宿主（常态一屏全显，展开高级连接设置或帮助时平滑可滚）
         scroll = QScrollArea(self.body)
         scroll.setObjectName("phoneScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         page = QWidget()
         page.setObjectName("phonePage")
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 4, 8, 0)
-        layout.setSpacing(12)
+        right_layout = QVBoxLayout(page)
+        right_layout.setContentsMargins(0, 0, 4, 0)
+        right_layout.setSpacing(10)
         scroll.setWidget(page)
-        self.content_lay.addWidget(scroll, 1)
         self.scroll = scroll
+
         self.exchange_pane = None
         if on_exchange:
             from exchange_ui import ExchangePane
-            self.exchange_pane = ExchangePane(on_exchange, page, separate_records=True)
-            layout.addWidget(self.exchange_pane)
+            workspace = QHBoxLayout()
+            workspace.setSpacing(12)
+            left_col = QVBoxLayout()
+            left_col.setSpacing(12)
+            self.exchange_pane = ExchangePane(on_exchange, self.body, separate_records=True, theme=self._theme)
+            left_col.addWidget(self.exchange_pane)
+            left_col.addWidget(self.exchange_pane.record_panel, 1)
+            workspace.addLayout(left_col, 54)
+            workspace.addWidget(scroll, 46)
+            self.content_lay.addLayout(workspace, 1)
+        else:
+            self.content_lay.addWidget(scroll, 1)
+
         self.connection_group = QFrame(page)
-        self.connection_group.setObjectName("phoneGroup")
+        self.connection_group.setObjectName("phoneSubGroup")
         self.connection_group.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         connection = QVBoxLayout(self.connection_group)
-        connection.setContentsMargins(12, 8, 12, 12)
+        connection.setContentsMargins(10, 8, 10, 10)
         connection.setSpacing(6)
         status_row = QHBoxLayout()
-        self.connection_title = self._label("快捷指令连接信息", "phoneSection")
+        self.connection_title = self._label("快捷指令连接信息", "phoneStepTitle")
         status_row.addWidget(self.connection_title)
         status_row.addStretch()
         self.status = self._label("", "phoneStatus")
         status_row.addWidget(self.status)
-        self.toggle = _PhoneReceiveSwitch(self.connection_group)
+        self.toggle = _PhoneReceiveSwitch(self.connection_group, theme=self._theme)
         self.toggle.clicked.connect(self._toggle)
         status_row.addWidget(self.toggle)
         connection.addLayout(status_row)
         connection.addWidget(self._label("修改后保存生效；账号密码变更后，手机需重新配对。", "phoneHint"))
 
         grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
+        grid.setHorizontalSpacing(6)
         grid.setVerticalSpacing(6)
         grid.setColumnStretch(1, 1)
         for index, (key, title) in enumerate((("url", "URL"), ("user", "User"), ("password", "Password"))):
             label = QLabel(title, page)
-            label.setFixedWidth(76)
+            label.setFixedWidth(62)
             edit = QLineEdit(page)
             edit.setAccessibleName(title)
-            edit.setFixedHeight(30)
+            edit.setFixedHeight(28)
             edit.setMaxLength(256 if key == "url" else (64 if key == "user" else 128))
             edit.textChanged.connect(self._changed)
             self._fields[key] = edit
@@ -1337,7 +1637,8 @@ class PhoneReceiveDialog(CardDialog):
             grid.addWidget(edit, index, 1)
             copy = self._button("复制", lambda checked=False, name=key: self._copy_field(name))
             copy.setObjectName("phoneCopy")
-            copy.setMinimumWidth(44)
+            copy.setFixedHeight(28)
+            copy.setMinimumWidth(42)
             copy.setToolTip(f"复制 {title}")
             grid.addWidget(copy, index, 2)
             label.setBuddy(edit)
@@ -1346,7 +1647,7 @@ class PhoneReceiveDialog(CardDialog):
         connection.addLayout(grid)
 
         self.feedback = self._label("", "phoneFeedback")
-        self.feedback.setMinimumHeight(18)
+        self.feedback.setMinimumHeight(16)
         self.feedback.setMinimumWidth(0)
         feedback_policy = self.feedback.sizePolicy()
         feedback_policy.setHorizontalPolicy(QSizePolicy.Ignored)
@@ -1354,10 +1655,11 @@ class PhoneReceiveDialog(CardDialog):
         self.feedback.setSizePolicy(feedback_policy)
         save_row = QHBoxLayout()
         save_row.setContentsMargins(0, 4, 0, 0)
-        save_row.setSpacing(12)
-        save_row.addWidget(self._label("填写到 iPhone 的 URL、Username、Password。", "phoneHint"), 1, Qt.AlignVCenter)
+        save_row.setSpacing(8)
+        save_row.addWidget(self._label("填写到 iPhone 的 URL / Username / Password。", "phoneHint"), 1, Qt.AlignVCenter)
         self.save = self._button("保存配置", self._save)
         self.save.setObjectName("phoneSave")
+        self.save.setFixedHeight(28)
         save_row.addWidget(self.save)
         connection.addLayout(save_row)
 
@@ -1365,85 +1667,90 @@ class PhoneReceiveDialog(CardDialog):
         self.mobile_group.setObjectName("phoneGroup")
         self.mobile_group.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         mobile = QVBoxLayout(self.mobile_group)
-        mobile.setContentsMargins(12, 12, 12, 12)
-        mobile.setSpacing(12)
+        mobile.setContentsMargins(14, 11, 14, 10)
+        mobile.setSpacing(8)
         mobile_header = QHBoxLayout()
-        mobile_header.addWidget(self._label("浏览器连接", "phoneSection"))
-        mobile_header.addSpacing(8)
-        self.ios_button = self._button("iPhone 快捷指令", lambda: self._select_phone_platform(0))
+        mobile_header.addWidget(self._label("连接设备", "phoneSection"))
+        mobile_header.addStretch()
+        mobile.addLayout(mobile_header)
+
+        # 分段切换托盘
+        self._platform_track = QWidget(self.mobile_group)
+        self._platform_track.setObjectName("phonePlatformTrack")
+        self._platform_track.setAttribute(Qt.WA_StyledBackground, True)
+        track_lay = QHBoxLayout(self._platform_track)
+        track_lay.setContentsMargins(3, 3, 3, 3)
+        track_lay.setSpacing(4)
         self.android_button = self._button("网页互传 · Mac / 手机", lambda: self._select_phone_platform(1))
+        self.ios_button = self._button("iPhone 快捷指令", lambda: self._select_phone_platform(0))
         for button in (self.android_button, self.ios_button):
             button.setObjectName("phonePlatform")
             button.setCheckable(True)
             button.setFixedHeight(26)
-            button.setMinimumWidth(64)
-            mobile_header.addWidget(button)
+            button.setMinimumWidth(0)
+            track_lay.addWidget(button, 1)
         self.ios_button.setChecked(True)
-        mobile_header.addStretch()
-        mobile.addLayout(mobile_header)
-        layout.addWidget(self.mobile_group)
+        mobile.addWidget(self._platform_track)
+        right_layout.addWidget(self.mobile_group)
 
-        ios_setup, self.qr, instructions = self._phone_setup(page)
+        # iPhone 快捷指令页
+        ios_setup, self.qr, ios_link_host, instructions = self._phone_setup(page)
         self.shortcut_url = SHORTCUT_URL
         self.qr.setAccessibleName(f"扫码添加 {SHORTCUT_NAME} 快捷指令")
         self.qr.setToolTip("微信或 iPhone 相机扫码；微信无法打开时，将链接复制到 Safari")
         self.qr.setPixmap(_phone_shortcut_qr(SHORTCUT_URL))
-        first_step = self._step("1", "扫码获取快捷指令", "相机扫码后点链接；微信扫码后，在右上角“…”中选择用浏览器打开。也可复制链接到 Safari。")
-        link_row = QHBoxLayout()
         link = QLineEdit(SHORTCUT_URL, page)
         link.setReadOnly(True)
         link.setAccessibleName("快捷指令链接")
         link.setObjectName("phoneLink")
         link.setToolTip(SHORTCUT_URL)
-        link.setFixedHeight(24)
+        link.setFixedHeight(26)
         link.setCursorPosition(0)
         self.shortcut_link = link
-        link_row.addWidget(link, 1)
+        ios_link_host.addWidget(link, 1)
         self.copy_link = self._button("复制链接", lambda: self._copy_text(SHORTCUT_URL, self.copy_link))
         self.copy_link.setObjectName("phoneLinkCopy")
-        self.copy_link.setFixedHeight(24)
-        self.copy_link.setMinimumWidth(64)
-        link_row.addWidget(self.copy_link)
-        first_step.itemAt(1).layout().addLayout(link_row)
-        instructions.addLayout(first_step)
-        instructions.addLayout(self._step("2", "填入下方连接信息", "将下方三项复制到配置页；User 对应 Username。若添加按钮无响应，先点“跳过设置”添加，再进入编辑页填写。"))
-        instructions.addLayout(self._step("3", "获取或发送，一次配置", f"单独运行 {SHORTCUT_NAME}，选择“获取”接收电脑发送的内容，选择“发送”上传手机剪贴板。照片或文件也可从分享菜单发送。"))
+        self.copy_link.setFixedHeight(26)
+        self.copy_link.setMinimumWidth(66)
+        ios_link_host.addWidget(self.copy_link)
+        instructions.addLayout(self._step("1", "扫码获取快捷指令", "相机扫码或复制上方链接在 Safari 打开。"))
+        instructions.addLayout(self._step("2", "填入下方连接信息", "将 URL、User（Username）、Password 填入配置页。"))
+        instructions.addLayout(self._step("3", "一次配置，双向收发", f"运行 {SHORTCUT_NAME} 选“获取/发送”，照片也可直接分享发送。"))
         instructions.addWidget(self._label(f"当前快捷指令：{SHORTCUT_NAME}", "phoneHint"))
-        instructions.addStretch()
+
         self.phone_pages = QStackedWidget(page)
         self.phone_pages.addWidget(ios_setup)
         self.phone_pages.addWidget(self._android_setup(page))
         mobile.addWidget(self.phone_pages)
-        self.advanced_button = self._button("高级连接设置 ▾", self._toggle_advanced)
+
+        self.advanced_button = self._button("高级连接设置", self._toggle_advanced)
         self.advanced_button.setObjectName("phoneHelp")
         self.advanced_button.setCheckable(True)
+        self.advanced_button.setFixedHeight(24)
+        self.advanced_button.setMinimumWidth(0)
         mobile.addWidget(self.connection_group)
+
         self.mobile_footer = QFrame(self.mobile_group)
         self.mobile_footer.setObjectName("phoneFooter")
         footer = QVBoxLayout(self.mobile_footer)
         footer.setContentsMargins(0, 8, 0, 0)
-        footer.setSpacing(8)
-        self.help_button = self._button("使用帮助 ▾", self._toggle_help)
+        footer.setSpacing(6)
+        self.help_button = self._button("使用帮助", self._toggle_help)
         self.help_button.setObjectName("phoneHelp")
         self.help_button.setCheckable(True)
         self.help_button.setAccessibleName("手机设置使用帮助")
-        self.help_button.setFixedWidth(80)
-        self.help_button.setFixedHeight(26)
+        self.help_button.setFixedHeight(24)
+        self.help_button.setMinimumWidth(0)
         help_row = QHBoxLayout()
-        help_row.setSpacing(12)
+        help_row.setSpacing(10)
         help_row.addWidget(self.advanced_button)
-        reminder = self.feedback
-        reminder.setMinimumWidth(0)
-        reminder_policy = reminder.sizePolicy()
-        reminder_policy.setHorizontalPolicy(QSizePolicy.Ignored)
-        reminder_policy.setHeightForWidth(True)
-        reminder.setSizePolicy(reminder_policy)
-        help_row.addWidget(reminder, 1, Qt.AlignVCenter)
+        help_row.addStretch()
         help_row.addWidget(self.help_button)
         footer.addLayout(help_row)
+        footer.addWidget(self.feedback)
         self.help_panel = QWidget(page)
         help_content = QVBoxLayout(self.help_panel)
-        help_content.setContentsMargins(0, 0, 0, 0)
+        help_content.setContentsMargins(0, 2, 0, 0)
         help_content.setSpacing(6)
         self.help_text = self._label("", "phoneHint")
         help_content.addWidget(self.help_text)
@@ -1456,9 +1763,7 @@ class PhoneReceiveDialog(CardDialog):
         self.help_panel.hide()
         footer.addWidget(self.help_panel)
         mobile.addWidget(self.mobile_footer)
-        if self.exchange_pane is not None:
-            layout.addWidget(self.exchange_pane.record_panel)
-        layout.addStretch()
+        right_layout.addStretch(1)
 
         self._firewall_timer = QTimer(self)
         self._firewall_timer.setInterval(800)
@@ -1472,6 +1777,107 @@ class PhoneReceiveDialog(CardDialog):
         else:
             mobile_header.addWidget(self.status)
             mobile_header.addWidget(self.toggle)
+        self.apply_theme(self._theme)
+
+    def apply_theme(self, theme="dark"):
+        super().apply_theme(theme)
+        if not hasattr(self, "connection_group"):
+            return
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        grp_bg = "#1c1e24" if is_dark else "#ffffff"
+        grp_bd = "rgba(255,255,255,14)" if is_dark else "rgba(58,80,138,24)"
+        sub_bg = "#15171d" if is_dark else "#f5f8fe"
+        sub_bd = "rgba(255,255,255,14)" if is_dark else "rgba(58,80,138,26)"
+        row_bg = "#171920" if is_dark else "#f6f9fe"
+        row_hv = "#222530" if is_dark else "#edf3fc"
+        btn_bg = "#23252c" if is_dark else "#e6ecf7"
+        btn_hv = "#2d303a" if is_dark else "#d8e1f0"
+        btn_pr = "#343844" if is_dark else "#cbd5e1"
+        btn_bd = "rgba(255,255,255,18)" if is_dark else "rgba(15,23,42,16)"
+        dis_bg = "#1b1d23" if is_dark else "#e2e8f0"
+        err_fg = "#fb7185" if is_dark else "#dc2626"
+        step_bg = "rgba(59,130,246,34)" if is_dark else "#dbeafe"
+        step_fg = "#93c5fd" if is_dark else "#1d4ed8"
+        tag_in_bg = "rgba(34,197,94,28)" if is_dark else "#dcfce7"
+        tag_in_fg = "#86efac" if is_dark else "#15803d"
+        tag_out_bg = "rgba(59,130,246,28)" if is_dark else "#dbeafe"
+        tag_out_fg = "#93c5fd" if is_dark else "#1d4ed8"
+        track_bg = "rgba(255,255,255,10)" if is_dark else "rgba(226,234,248,210)"
+        track_bd = "rgba(255,255,255,16)" if is_dark else "rgba(58,80,138,24)"
+        tab_fg = "#9aa5b8" if is_dark else "#475569"
+        tab_hv_bg = "rgba(255,255,255,14)" if is_dark else "rgba(255,255,255,155)"
+        tab_hv_fg = "#e2e8f0" if is_dark else "#0b0f19"
+        tab_chk_bg = "rgba(59,130,246,56)" if is_dark else "#ffffff"
+        tab_chk_fg = "#ffffff" if is_dark else "#1d4ed8"
+        tab_chk_bd = "rgba(96,165,250,130)" if is_dark else "rgba(37,99,235,76)"
+        phone_qss = self._card_base_qss + f"""
+        QLabel {{ font-size:12px; color:{t['tx']}; }}
+        QLabel#phoneSection {{ font-size:13.5px; font-weight:700; color:{t['tx']}; }}
+        QLabel#phoneStepTitle {{ font-size:12px; font-weight:600; color:{t['tx']}; }}
+        QLabel#phoneHint {{ font-size:11px; color:{t['tx2']}; }}
+        QLabel#phoneStatus {{ font-size:11px; font-weight:600; }}
+        QLabel#phoneStep {{ color:{step_fg}; background:{step_bg}; border-radius:10px;
+          font-size:11px; font-weight:700; }}
+        QLabel#phoneFeedback {{ color:{t['tx2']}; font-size:11px; }}
+        QLabel#phoneFeedback[tone=error] {{ color:{err_fg}; }}
+        QFrame#phoneGroup {{ background:{grp_bg}; border:1px solid {grp_bd}; border-radius:12px; }}
+        QFrame#phoneSubGroup {{ background:{sub_bg}; border:1px solid {sub_bd}; border-radius:10px; }}
+        QFrame#phoneQrCard {{ background:#ffffff; border:1px solid rgba(58,80,138,28); border-radius:10px; }}
+        QFrame#exchangeRow {{ background:{row_bg}; border:1px solid {sub_bd}; border-radius:9px; }}
+        QFrame#exchangeRow:hover {{ background:{row_hv}; }}
+        QLabel#exchangeTagIn {{ background:{tag_in_bg}; color:{tag_in_fg}; border-radius:6px; font-size:10.5px; font-weight:600; }}
+        QLabel#exchangeTagOut {{ background:{tag_out_bg}; color:{tag_out_fg}; border-radius:6px; font-size:10.5px; font-weight:600; }}
+        QWidget#phonePlatformTrack {{ background:{track_bg}; border:1px solid {track_bd}; border-radius:9px; }}
+        QLineEdit {{ background:{t['input_bg_css']}; color:{t['tx']};
+          border:1px solid {t['input_border_css']}; border-radius:8px;
+          padding:4px 8px; font-size:12px; font-family:'Segoe UI','Microsoft YaHei UI'; }}
+        QLineEdit:hover {{ border-color:{t['tx3']}; }}
+        QLineEdit:focus {{ border-color:{t['accent']}; }}
+        QLineEdit:disabled {{ color:{t['tx3']}; }}
+        QPushButton {{ background:{btn_bg}; color:{t['tx']}; border:1px solid {btn_bd};
+          padding:4px 10px; border-radius:8px; }}
+        QPushButton:hover {{ background:{btn_hv}; }}
+        QPushButton:pressed {{ background:{btn_pr}; }}
+        QPushButton:focus {{ border-color:{t['accent']}; }}
+        QPushButton:disabled {{ color:{t['tx3']}; border-color:{t['div_css']}; }}
+        QPushButton#phoneSave {{ background:{t['btn_primary']}; color:#ffffff;
+          border-color:{t['btn_primary']}; font-weight:600; }}
+        QPushButton#phoneSave:hover {{ background:{t['btn_primary_hover']}; }}
+        QPushButton#phoneSave:disabled {{ background:{dis_bg}; color:{t['tx3']}; border-color:{t['div_css']}; }}
+        QPushButton#phoneSave:focus {{ border-color:{t['accent']}; }}
+        QPushButton#phoneCopy {{ background:transparent; border:none; color:{t['tx2']}; }}
+        QPushButton#phoneCopy:hover {{ background:{btn_bg}; color:{t['tx']}; }}
+        QPushButton#phoneCopy:focus {{ border:1px solid {t['accent']}; }}
+        QPushButton#phoneHelp {{ background:transparent; border:none; color:{t['accent']};
+          padding:2px 4px; font-size:11.5px; font-weight:500; }}
+        QPushButton#phoneHelp:hover {{ color:{t['tx']}; }}
+        QPushButton#phoneHelp:focus {{ border:1px solid {t['accent']}; }}
+        QPushButton#phonePlatform {{ background:transparent; color:{tab_fg};
+          border:1px solid transparent; font-size:11.5px; font-weight:500; padding:0 8px; border-radius:7px; }}
+        QPushButton#phonePlatform:hover {{ background:{tab_hv_bg}; color:{tab_hv_fg}; }}
+        QPushButton#phonePlatform:checked {{ background:{tab_chk_bg}; color:{tab_chk_fg};
+          border:1px solid {tab_chk_bd}; font-weight:600; }}
+        QPushButton#phonePlatform:focus {{ border-color:{t['accent']}; }}
+        QFrame#phoneFooter {{ background:transparent; border:none;
+          border-top:1px solid {t['div_css']}; border-radius:0; }}
+        QLineEdit#phoneLink {{ font-size:11px; padding:2px 8px; }}
+        QPushButton#phoneLinkCopy {{ font-size:11px; padding:2px 10px; }}
+        QScrollArea#phoneScroll, QWidget#phonePage {{ background:transparent; border:none; }}
+        QScrollBar:vertical {{ background:transparent; width:5px; margin:0; }}
+        QScrollBar::handle:vertical {{ background:{t['scroll_handle']}; border-radius:2px; min-height:24px; }}
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background:none; }}
+        """
+        self.setStyleSheet(phone_qss)
+        self.body.setStyleSheet(phone_qss)
+        if hasattr(self, "toggle"):
+            self.toggle.set_theme(self._theme)
+        if hasattr(self, "status"):
+            enabled = bool(self._config.get("enabled"))
+            self.status.setStyleSheet(f"color:{t['accent'] if enabled else t['tx2']};background:transparent;")
+        if self.exchange_pane is not None:
+            self.exchange_pane.apply_theme(self._theme)
 
     def _scroll_phone_setup(self):
         position = self.mobile_group.mapTo(self.scroll.widget(), QPoint(0, 0)).y()
@@ -1480,64 +1886,67 @@ class PhoneReceiveDialog(CardDialog):
     def _toggle_advanced(self):
         expanded = self.advanced_button.isChecked()
         self.connection_group.setVisible(expanded)
-        self.advanced_button.setText("高级连接设置 ▴" if expanded else "高级连接设置 ▾")
+        self.advanced_button.setText("收起连接设置" if expanded else "高级连接设置")
         if expanded:
             QTimer.singleShot(0, lambda: self.scroll.ensureWidgetVisible(self.save))
 
     def _phone_setup(self, parent):
         page = QWidget(parent)
-        setup = QHBoxLayout(page)
+        setup = QVBoxLayout(page)
         setup.setContentsMargins(0, 0, 0, 0)
-        setup.setSpacing(16)
-        scan = QWidget(page)
-        scan.setFixedWidth(_PHONE_QR_SIDE)
-        qr_column = QVBoxLayout(scan)
-        qr_column.setContentsMargins(0, 0, 0, 0)
-        qr_column.setSpacing(8)
-        qr = QLabel(scan)
+        setup.setSpacing(6)
+        qr_wrap = QHBoxLayout()
+        qr_wrap.addStretch()
+        qr_card = QFrame(page)
+        qr_card.setObjectName("phoneQrCard")
+        qr_card_lay = QVBoxLayout(qr_card)
+        qr_card_lay.setContentsMargins(5, 5, 5, 5)
+        qr_card_lay.setSpacing(0)
+        qr = QLabel(qr_card)
         qr.setFixedSize(_PHONE_QR_SIDE, _PHONE_QR_SIDE)
         qr.setAlignment(Qt.AlignCenter)
-        qr_column.addWidget(qr)
-        caption = self._label("微信 / 手机相机扫码", "phoneHint")
+        qr.setStyleSheet("color:#475569;font-size:12px;background:transparent;")
+        qr_card_lay.addWidget(qr)
+        qr_wrap.addWidget(qr_card)
+        qr_wrap.addStretch()
+        setup.addLayout(qr_wrap)
+        caption = self._label("微信 / 手机相机扫码，或复制下方配对链接", "phoneHint")
         caption.setAlignment(Qt.AlignCenter)
-        caption.setMinimumHeight(18)
-        qr_column.addWidget(caption)
-        qr_column.addStretch()
-        setup.addWidget(scan, 0)
+        setup.addWidget(caption)
+        link_row = QHBoxLayout()
+        link_row.setSpacing(6)
+        setup.addLayout(link_row)
         steps = QWidget(page)
         steps.setMinimumWidth(0)
         steps.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         instructions = QVBoxLayout(steps)
-        instructions.setContentsMargins(0, 0, 0, 0)
-        instructions.setSpacing(12)
-        setup.addWidget(steps, 1)
-        return page, qr, instructions
+        instructions.setContentsMargins(0, 2, 0, 0)
+        instructions.setSpacing(6)
+        setup.addWidget(steps)
+        setup.addStretch(1)
+        return page, qr, link_row, instructions
 
     def _android_setup(self, parent):
-        page, self.android_qr, instructions = self._phone_setup(parent)
+        page, self.android_qr, link_row, instructions = self._phone_setup(parent)
         self.android_qr.setAccessibleName("连接简捷互传网页，Mac、Windows、iPhone 与安卓通用")
         self.android_qr.setToolTip("微信或手机相机扫码；微信无法选图时，用浏览器打开")
         self._android_qr_url = None
-        first = self._step("1", "连接这台电脑", "Mac / Windows 浏览器打开下方配对链接；手机也可以扫码。同一局域网内即可使用。")
-        link_row = QHBoxLayout()
         self.android_link = QLineEdit(page)
         self.android_link.setReadOnly(True)
         self.android_link.setObjectName("phoneLink")
         self.android_link.setAccessibleName("浏览器局域网互传链接")
         self.android_link.setPlaceholderText("开启接收后生成局域网传图链接")
-        self.android_link.setFixedHeight(24)
+        self.android_link.setFixedHeight(26)
         self.android_link.setCursorPosition(0)
         link_row.addWidget(self.android_link, 1)
         self.android_copy_link = self._button("复制链接", lambda: self._copy_text(self.android_link.text(), self.android_copy_link))
         self.android_copy_link.setObjectName("phoneLinkCopy")
-        self.android_copy_link.setFixedHeight(24)
-        self.android_copy_link.setMinimumWidth(64)
+        self.android_copy_link.setFixedHeight(26)
+        self.android_copy_link.setMinimumWidth(66)
         link_row.addWidget(self.android_copy_link)
-        first.itemAt(1).layout().addLayout(link_row)
-        instructions.addLayout(first)
-        instructions.addLayout(self._step("2", "电脑发送，浏览器领取", "在上方准备内容并发送，接收端网页的“最近互传”中即可复制文字或下载文件。"))
-        instructions.addLayout(self._step("3", "浏览器发送，电脑接收", "网页拖入或选择文件、图片，或粘贴文字后发送。电脑收到可直接粘贴，文件也可在记录中保存。"))
-        instructions.addStretch()
+        instructions.addLayout(self._step("1", "同一局域网扫码或打开链接", "Mac / Windows / iPhone / 安卓通用，免装 App。"))
+        instructions.addLayout(self._step("2", "电脑发送，设备领取", "左侧发送后，在网页“最近互传”复制或下载。"))
+        instructions.addLayout(self._step("3", "设备发送，电脑直达", "网页传图/文件/文字，电脑自动接收并在左侧显示。"))
         return page
 
     def _select_phone_platform(self, index):
@@ -1552,7 +1961,7 @@ class PhoneReceiveDialog(CardDialog):
         common = "手机连接不上：确认同一局域网和 URL 地址；仍失败或换过端口时，可修复局域网连接。"
         from phone_receive import SHORTCUT_NAME
         ios = f"微信无法打开：复制链接到 Safari，再点“获取快捷指令”。\n使用新版：添加 {SHORTCUT_NAME}，将 URL、Username 和 Password 配置为下方连接信息。\n单独运行：选择“获取”接收电脑发送的内容，选择“发送”上传手机剪贴板。\n分享照片或文件：在分享菜单中选择此快捷指令。电脑收到请求后会在这里显示处理结果。\nHEIC 等格式按文件接收，可在资源管理器粘贴保存。"
-        android = "无需安装 App：扫码即可收发，无需填写账号密码。Mac / Windows / iPhone / 安卓均可使用。\n微信不能选图：用常用浏览器打开；必要时复制配对链接。\n图片最大 32 MiB；其他文件最大 2 GiB，可通过“选择文件”发送 HEIC / WebP 原文件。\n最近 5 条临时保留 30 分钟，请及时下载或保存。"
+        android = "无需安装 App：扫码即可收发，无需填写账号密码。Mac / Windows / iPhone / 安卓均可使用。\n微信不能选图：用常用浏览器打开；必要时复制配对链接。\n图片最大 32 MiB；其他文件最大 2 GiB，可通过“选择文件”发送 HEIC / WebP 原文件。\n最近 9 条临时保留 30 分钟，请及时下载或保存。"
         self.help_text.setText((ios if index == 0 else android) + "\n" + common)
         if self.mobile_group.isVisible():
             QTimer.singleShot(0, self._scroll_phone_setup)
@@ -1575,12 +1984,13 @@ class PhoneReceiveDialog(CardDialog):
     def _step(self, number, title, detail):
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(12)
+        row.setSpacing(9)
         badge = self._label(number, "phoneStep")
-        badge.setFixedWidth(20)
+        badge.setFixedSize(20, 20)
+        badge.setAlignment(Qt.AlignCenter)
         row.addWidget(badge, 0, Qt.AlignTop)
         column = QVBoxLayout()
-        column.setSpacing(4)
+        column.setSpacing(2)
         column.addWidget(self._label(title, "phoneStepTitle"))
         detail_label = self._label(detail, "phoneHint")
         detail_label.setMinimumWidth(0)
@@ -1594,7 +2004,7 @@ class PhoneReceiveDialog(CardDialog):
 
     def _toggle_help(self):
         self.help_panel.setVisible(self.help_panel.isHidden())
-        self.help_button.setText("收起帮助 ▴" if not self.help_panel.isHidden() else "使用帮助 ▾")
+        self.help_button.setText("收起帮助" if not self.help_panel.isHidden() else "使用帮助")
         self.help_button.setChecked(not self.help_panel.isHidden())
         if not self.help_panel.isHidden():
             QTimer.singleShot(0, lambda: self.scroll.ensureWidgetVisible(self.allow))
@@ -1623,8 +2033,9 @@ class PhoneReceiveDialog(CardDialog):
             edit.setText(draft[key] if draft else config.get(key, ""))
             edit.blockSignals(False)
         enabled = config["enabled"]
+        t = G.tokens(self._theme)
         self.status.setText("● 简捷互传已开启" if enabled else "○ 简捷互传已关闭")
-        self.status.setStyleSheet(f"color:{C.UI_BADGE_FROM if enabled else C.UI_TEXT2};")
+        self.status.setStyleSheet(f"color:{t['accent'] if enabled else t['tx2']};background:transparent;")
         self.toggle.setChecked(enabled)
         self.toggle.setAccessibleDescription("已开启" if enabled else "已关闭")
         self.toggle.update()
@@ -1733,8 +2144,8 @@ class PhoneReceiveDialog(CardDialog):
 class QrInputDialog(CardDialog):
     """二维码生成 · 输入卡片：多行文本 + 取消/生成（主钮）。"""
 
-    def __init__(self, on_top=True, parent=None):
-        super().__init__("码", "二维码生成", "文本 / 链接均可", on_top=on_top, parent=parent)
+    def __init__(self, on_top=True, parent=None, theme="dark"):
+        super().__init__("码", "二维码生成", "文本 / 链接均可", on_top=on_top, parent=parent, theme=theme)
         self.edit = QPlainTextEdit(self.body)
         self.edit.setPlaceholderText("输入文本或链接，例如 https://…")
         self.edit.setMinimumHeight(120)
@@ -1761,23 +2172,21 @@ class QrInputDialog(CardDialog):
 class QrResultDialog(CardDialog):
     """二维码生成 · 结果卡片：白底码图（扫码可靠性底线）＋保存路径 + 复制路径/完成。"""
 
-    def __init__(self, pm, path, on_top=True, parent=None):
-        super().__init__("码", "二维码已生成", "已复制到剪贴板", on_top=on_top, parent=parent)
+    def __init__(self, pm, path, on_top=True, parent=None, theme="dark"):
+        super().__init__("码", "二维码已生成", "已复制到剪贴板", on_top=on_top, parent=parent, theme=theme)
         self.path = path
-        holder = QFrame(self.body)
-        holder.setObjectName("qrHolder")
-        holder.setStyleSheet("QFrame#qrHolder { background:#ffffff; border-radius:10px; }")
-        hv = QVBoxLayout(holder)
+        self._holder = QFrame(self.body)
+        self._holder.setObjectName("qrHolder")
+        hv = QVBoxLayout(self._holder)
         hv.setContentsMargins(14, 14, 14, 14)
-        img = QLabel(holder)
+        img = QLabel(self._holder)
         img.setAlignment(Qt.AlignCenter)
         img.setPixmap(pm.scaled(220, 220, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         hv.addWidget(img)
-        self.content_lay.addWidget(holder, 0, Qt.AlignHCenter)
-        tip = QLabel(f"已保存：{path}", self.body)
-        tip.setStyleSheet("color:#6b7280; font-size:11px; background:transparent;")
-        tip.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.content_lay.addWidget(tip)
+        self.content_lay.addWidget(self._holder, 0, Qt.AlignHCenter)
+        self._tip_lbl = QLabel(f"已保存：{path}", self.body)
+        self._tip_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.content_lay.addWidget(self._tip_lbl)
         row = QHBoxLayout()
         row.addStretch()
         self.btn_copy = QPushButton("复制路径", self.body)
@@ -1790,6 +2199,16 @@ class QrResultDialog(CardDialog):
         done.clicked.connect(self.accept)
         row.addWidget(done)
         self.content_lay.addLayout(row)
+        self.apply_theme(self._theme)
+
+    def apply_theme(self, theme="dark"):
+        super().apply_theme(theme)
+        if not hasattr(self, "_holder"):
+            return
+        t = G.tokens(self._theme)
+        bd = "none" if t["is_dark"] else "1px solid rgba(15,23,42,16)"
+        self._holder.setStyleSheet(f"QFrame#qrHolder {{ background:#ffffff; border:{bd}; border-radius:10px; }}")
+        self._tip_lbl.setStyleSheet(f"color:{t['tx2']}; font-size:11px; background:transparent;")
 
     def _copy_path(self):
         QGuiApplication.clipboard().setText(self.path)
@@ -1801,9 +2220,9 @@ class HotkeyDialog(CardDialog):
     Esc 取消捕获；保存前校验有效组合与相互冲突，结果从 self.cur 带出。
     hk_parse 由调用方注入（避免 widgets → main 反向依赖）。"""
 
-    def __init__(self, actions, cur, hk_parse, on_top=True, parent=None, extra=None):
+    def __init__(self, actions, cur, hk_parse, on_top=True, parent=None, extra=None, theme="dark"):
         super().__init__("键", "快捷键设置", "点组合按钮后按新键 · Esc 取消捕获",
-                         on_top=on_top, parent=parent)
+                         on_top=on_top, parent=parent, theme=theme)
         self._actions = list(actions)
         self._hk_parse = hk_parse
         self.cur = dict(cur)
@@ -1816,12 +2235,14 @@ class HotkeyDialog(CardDialog):
         self._key_filter_on = False
         self._held_capture_keys = set()
         self.btns = {}
+        self._action_labels = []
+        self._extra_title_lbl = None
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(6)
         for row, (key, label) in enumerate(self._actions):
             lb = QLabel(label, self.body)
-            lb.setStyleSheet("color:#c3c9d4; font-size:12.5px; background:transparent;")
+            self._action_labels.append(lb)
             grid.addWidget(lb, row, 0)
             b = QPushButton(self.cur[key], self.body)
             b.setObjectName("hk")
@@ -1832,16 +2253,14 @@ class HotkeyDialog(CardDialog):
             self.btns[key] = b
         self.content_lay.addLayout(grid)
         if self._extra:
-            t = QLabel(self._extra["title"], self.body)
-            t.setStyleSheet("color:#8a93a6; font-size:11.5px; background:transparent;"
-                            "border-top:1px solid rgba(255,255,255,18); padding-top:10px; margin-top:4px;")
-            self.content_lay.addWidget(t)
+            self._extra_title_lbl = QLabel(self._extra["title"], self.body)
+            self.content_lay.addWidget(self._extra_title_lbl)
             grid2 = QGridLayout()
             grid2.setHorizontalSpacing(12)
             grid2.setVerticalSpacing(6)
             for row, (key, label) in enumerate(self._eactions):
                 lb = QLabel(label, self.body)
-                lb.setStyleSheet("color:#c3c9d4; font-size:12.5px; background:transparent;")
+                self._action_labels.append(lb)
                 grid2.addWidget(lb, row, 0)
                 b = QPushButton(self.cur2[key], self.body)
                 b.setObjectName("hk")
@@ -1852,7 +2271,6 @@ class HotkeyDialog(CardDialog):
                 self.btns["tool:" + key] = b
             self.content_lay.addLayout(grid2)
         self.info = QLabel("", self.body)
-        self.info.setStyleSheet("color:#f0b429; font-size:11.5px; background:transparent;")
         self.content_lay.addWidget(self.info)
         row = QHBoxLayout()
         row.addStretch()
@@ -1866,11 +2284,34 @@ class HotkeyDialog(CardDialog):
         save.clicked.connect(self._save)
         row.addWidget(save)
         self.content_lay.addLayout(row)
-        self.setStyleSheet(self.styleSheet() + """
-        QPushButton#hk { font-family:Consolas,'Microsoft YaHei UI'; font-size:12.5px;
-          padding:6px 14px; }
-        QPushButton#hk[cap="true"] { border:1px solid #4a5bd6; color:#60a5fa;
-          background:rgba(59,130,246,22); }
+        self.apply_theme(self._theme)
+
+    def apply_theme(self, theme="dark"):
+        super().apply_theme(theme)
+        if not hasattr(self, "_action_labels"):
+            return
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        for lb in self._action_labels:
+            lb.setStyleSheet(f"color:{t['tx']}; font-size:12.5px; background:transparent;")
+        if self._extra_title_lbl is not None:
+            self._extra_title_lbl.setStyleSheet(
+                f"color:{t['tx2']}; font-size:11.5px; background:transparent;"
+                f"border-top:1px solid {t['div_css']}; padding-top:10px; margin-top:4px;"
+            )
+        self.info.setStyleSheet(f"color:{'#fbbf24' if is_dark else '#d97706'}; font-size:11.5px; background:transparent;")
+        cap_bd = "#60a5fa" if is_dark else "#2563eb"
+        cap_fg = "#93c5fd" if is_dark else "#1d4ed8"
+        cap_bg = "rgba(59,130,246,30)" if is_dark else "rgba(37,99,235,20)"
+        hk_bg = "#23252c" if is_dark else "#ffffff"
+        hk_hv = "#2d303a" if is_dark else "#eef4ff"
+        hk_bd = "rgba(255,255,255,20)" if is_dark else "rgba(15,23,42,20)"
+        self.setStyleSheet(self._card_base_qss + f"""
+        QPushButton#hk {{ font-family:Consolas,'Microsoft YaHei UI'; font-size:12.5px;
+          background:{hk_bg}; border:1px solid {hk_bd}; border-radius:8px; padding:6px 14px; color:{t['tx']}; }}
+        QPushButton#hk:hover {{ background:{hk_hv}; border-color:{t['accent']}; }}
+        QPushButton#hk[cap="true"] {{ border:1.5px solid {cap_bd}; color:{cap_fg};
+          background:{cap_bg}; font-weight:600; }}
         """)
 
     def _start_cap(self, k):
@@ -2015,10 +2456,12 @@ class HotkeyDialog(CardDialog):
 
 # ---------- 番茄钟（真实节拍：专注→休息自动循环、第 4 个进长休、提示音+托盘通知、今日计数落盘） ----------
 class PomodoroWindow(QWidget):
-    """R146 mac 化：统一黑透插件壳；开始钮 accent 实心主钮（mac 主操作语义），重置次钮。"""
+    """R146 mac 化 + R332 双主题同步：统一插件壳；开始钮 accent 实心主钮，重置次钮。"""
 
-    def __init__(self, settings, notify=None, save=None):
+    def __init__(self, settings, notify=None, save=None, theme=None):
         super().__init__(None)
+        self._theme = theme or (settings.get("theme", "dark") if isinstance(settings, dict) else "dark")
+        self._theme = "light" if self._theme == "light" else "dark"
         self.setWindowTitle(f"{C.APP_NAME} · 番茄钟")
         self.resize(340, 330)
         self.work = int(settings.get("pomodoro_work", 25))
@@ -2037,19 +2480,15 @@ class PomodoroWindow(QWidget):
         self.left = 0
         self._long_rest_now = False
         self._paused_from = "work"
-        bl, _sub, = _plugin_shell(self, "番茄钟", min_size=(300, 280))
-        self.setStyleSheet(PLUGIN_QSS)
+        bl, _sub, = _plugin_shell(self, "番茄钟", min_size=(300, 280), theme=self._theme)
         lay = QVBoxLayout()
         lay.setContentsMargins(6, 6, 6, 4)
         lay.setSpacing(10)
         self.phase = QLabel("番茄钟")
-        self.phase.setStyleSheet("color:#7c8294;font-size:12px;")
         self.phase.setAlignment(Qt.AlignCenter)
         self.clock = QLabel(f"{self.work:02d}:00")
-        self.clock.setStyleSheet("font-size:52px;font-weight:800;letter-spacing:2px;color:#eef1f7;")
         self.clock.setAlignment(Qt.AlignCenter)
         self.count = QLabel(f"今日完成 ×{self._done_today}")
-        self.count.setStyleSheet("color:#22c55e;font-size:12px;")
         self.count.setAlignment(Qt.AlignCenter)
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -2070,6 +2509,22 @@ class PomodoroWindow(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(1000)
         self.timer.timeout.connect(self.tick)
+        self.apply_theme(self._theme)
+
+    def apply_theme(self, theme="dark"):
+        self._theme = "light" if theme == "light" else "dark"
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        apply_plugin_shell_theme(self, self._theme)
+        self.setStyleSheet(build_plugin_qss(self._theme))
+        self.phase.setStyleSheet(f"color:{t['tx2']};font-size:12px;background:transparent;")
+        self.clock.setStyleSheet(
+            f"font-size:52px;font-weight:800;letter-spacing:2px;color:{t['tx']};"
+            f"font-family:'Segoe UI','Microsoft YaHei UI';background:transparent;"
+        )
+        self.count.setStyleSheet(
+            f"color:{'#22c55e' if is_dark else '#16a34a'};font-size:12px;font-weight:600;background:transparent;"
+        )
 
     def toggle(self):
         if self.state == "idle":
@@ -2151,18 +2606,17 @@ class PomodoroWindow(QWidget):
 
 # ---------- 快记 ----------
 class NotesWindow(QWidget):
-    """R146 mac 化：统一黑透插件壳（「已自动保存」副信息并入标题栏副位）。"""
+    """R146 mac 化 + R332 双主题同步：统一插件壳（「已自动保存」副信息并入标题栏副位）。"""
 
-    def __init__(self, seed=None):
+    def __init__(self, seed=None, theme="dark"):
         super().__init__(None)
+        self._theme = "light" if theme == "light" else "dark"
         self.setWindowTitle(f"{C.APP_NAME} · 快记")
         self.resize(520, 420)
-        bl, self.saved, = _plugin_shell(self, "快记", "已自动保存至 notes.md")
-        self.setStyleSheet(PLUGIN_QSS)
+        bl, self.saved, = _plugin_shell(self, "快记", "已自动保存至 notes.md", theme=self._theme)
         self.edit = QTextEdit()
         base = C.load_notes()
         self.edit.setPlainText(seed + "\n\n" + base if seed else base)
-        self.edit.setStyleSheet("font-size:13.5px;line-height:1.5;")
         bl.addWidget(self.edit, 1)
         self._save_timer = QTimer(self)
         self._save_timer.setInterval(800)
@@ -2172,7 +2626,19 @@ class NotesWindow(QWidget):
         if seed:
             self.edit.document().setModified(True)
             self._save_timer.start()
+        self.apply_theme(self._theme)
         QTimer.singleShot(50, self.edit.setFocus)
+
+    def apply_theme(self, theme="dark"):
+        self._theme = "light" if theme == "light" else "dark"
+        t = G.tokens(self._theme)
+        apply_plugin_shell_theme(self, self._theme)
+        self.setStyleSheet(build_plugin_qss(self._theme))
+        self.edit.setStyleSheet(
+            f"background:{t['input_bg_css']};color:{t['tx']};border:1px solid {t['input_border_css']};"
+            f"border-radius:8px;padding:8px 10px;font-size:13.5px;line-height:1.5;"
+            f"font-family:'Segoe UI','Microsoft YaHei UI';"
+        )
 
     def prepend_text(self, text):
         """剪贴板内容插入现有快记顶部，保留正在编辑且尚未保存的内容。"""
@@ -2203,39 +2669,52 @@ class NotesWindow(QWidget):
         super().closeEvent(event)
 
 
-# ---------- 剪贴板历史（R68 起只收图片；R156 方卡网格，悬停顶部胶囊浮钮：钉/编辑/删除） ----------
-CLIP_QSS = """   /* R156 方卡+浮钮；R171 图片尽量铺满卡片预览区 */
-QScrollArea{border:none;background:transparent;}
-QScrollArea > QWidget{background:transparent;}
-#clipCard{background:rgba(255,255,255,10);border:none;border-radius:10px;}
-#clipCard:hover{background:rgba(255,255,255,26);}
-#clipThumb{background:rgba(0,0,0,120);border-radius:6px;}
-#clipMeta{color:#c7ccd8;font-size:10px;background:rgba(16,20,30,190);border-radius:5px;padding:0 5px;}
-#clipBtns{background:rgba(16,20,30,235);border:none;border-radius:15px;}  /* R158：1px 半透边高分屏发虚退役（R134/R141/R145 无描边判例），悬浮感改自绘柔影 */
-#clipBtns QToolButton{background:transparent;border:none;border-radius:6px;}
-#clipBtns QToolButton:hover{background:rgba(255,255,255,24);}
-QToolButton{background:transparent;color:#cfd5e4;border:none;border-radius:13px;font-size:13px;padding:0;}
-QToolButton:hover{background:rgba(59,130,246,150);color:#fff;}
-QToolButton:pressed{background:rgba(59,130,246,220);}
+# ---------- 剪贴板历史（R68 起只收图片；R156 方卡网格；R332 双主题同步） ----------
+def build_clip_qss(theme="dark"):
+    t = G.tokens("light" if theme == "light" else "dark")
+    is_dark = t["is_dark"]
+    card_bg = "#1c1e24" if is_dark else "#ffffff"
+    card_bd = "rgba(255,255,255,18)" if is_dark else "rgba(58,80,138,32)"
+    card_hv = "#252830" if is_dark else "#f5f8ff"
+    thumb_bg = "#111216" if is_dark else "#edf2fb"
+    meta_bg = "rgba(16,18,24,205)" if is_dark else "rgba(15,23,42,190)"
+    meta_fg = "#d1d7e4" if is_dark else "#ffffff"
+    btns_bg = "rgba(24,26,32,240)" if is_dark else "rgba(255,255,255,246)"
+    btn_hv = "rgba(255,255,255,24)" if is_dark else "rgba(15,23,42,14)"
+    return f"""
+QScrollArea{{border:none;background:transparent;}}
+QScrollArea > QWidget{{background:transparent;}}
+#clipCard{{background:{card_bg};border:1px solid {card_bd};border-radius:10px;}}
+#clipCard:hover{{background:{card_hv};border-color:{t['accent']};}}
+#clipThumb{{background:{thumb_bg};border-radius:7px;}}
+#clipMeta{{color:{meta_fg};font-size:10px;background:{meta_bg};border-radius:5px;padding:0 5px;}}
+#clipBtns{{background:{btns_bg};border:none;border-radius:15px;}}
+#clipBtns QToolButton{{background:transparent;border:none;border-radius:6px;}}
+#clipBtns QToolButton:hover{{background:{btn_hv};}}
+QToolButton{{background:transparent;color:{t['tx2']};border:none;border-radius:13px;font-size:13px;padding:0;}}
+QToolButton:hover{{background:rgba(37,99,235,160);color:#fff;}}
+QToolButton:pressed{{background:{t['btn_primary']};}}
 """
+
+
+CLIP_QSS = build_clip_qss("dark")
 
 
 class ClipHistoryWindow(QWidget):
     """与控制器共享同一 history list（条目：{"t":"img","v":…,"at":时间戳}），
-    删除/追加实时同步；R156 卡片式（用户点名「图片改成方块，悬停浮出按钮更规整」）：
-    方卡网格流式排列，卡片大小和列数随 viewport 宽动态重排；点击卡片＝复制。"""
+    删除/追加实时同步；R156 方卡网格流式排列；R332 浅/暗光学双主题同步。"""
 
     CARD = 148                               # 自适应卡片最小边长
     MAX_CARD = 192                           # 少量记录不放大到占满整行
     GAP = 6                                  # 卡片横纵间距（R178 收紧 10→6）
 
     def __init__(self, history, on_pin=None, on_edit_text=None, on_edit_img=None,
-                 on_delete=None, on_send=None):
+                 on_delete=None, on_send=None, theme="dark"):
         super().__init__(None)
+        self._theme = "light" if theme == "light" else "dark"
         self.setWindowTitle(f"{C.APP_NAME} · 剪贴板历史")
         self.resize(560, 520)
-        bl, self.cnt, = _plugin_shell(self, "剪贴板历史")
-        self.setStyleSheet(PLUGIN_QSS + CLIP_QSS)
+        bl, self.cnt, = _plugin_shell(self, "剪贴板历史", theme=self._theme)
         self.history = history
         self.on_pin = on_pin
         self.on_edit_text = on_edit_text
@@ -2252,7 +2731,6 @@ class ClipHistoryWindow(QWidget):
         self.body_lay.setSpacing(6)
         self.empty = QLabel("暂无记录 · 截图与长截图会自动出现在这里")
         self.empty.setAlignment(Qt.AlignCenter)
-        self.empty.setStyleSheet("color:#525868;font-size:12.5px;padding:40px 0;")
         self.body_lay.addWidget(self.empty)
         self.grid_host = QWidget()               # R156 方卡网格宿主
         self.grid_host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
@@ -2267,18 +2745,27 @@ class ClipHistoryWindow(QWidget):
         self.scroll.viewport().installEventFilter(self)
         self.body_lay.addWidget(self.grid_host)
         self.scroll.setWidget(body)
-        # R146 透底（R95 同判例）：viewport/body 默认 palette 填底白版，QSS 管不到，必须代码级关；
-        # 坑：setWidget 会把 body 的 autoFillBackground 重开，必须在其之后关
         self.scroll.viewport().setAutoFillBackground(False)
         body.setAutoFillBackground(False)
         bl.addWidget(self.scroll, 1)
         self.hint = QLabel("点击卡片复制 · 悬停可钉住 / 编辑 / 删除")
-        self.hint.setStyleSheet("color:#6f7688;font-size:11.5px;")
         bl.addWidget(self.hint)
         for e in list(history):
             self._append_row(e, front=False)
         self.body_lay.addStretch()
         self._recount()
+        self.apply_theme(self._theme)
+
+    def apply_theme(self, theme="dark"):
+        self._theme = "light" if theme == "light" else "dark"
+        t = G.tokens(self._theme)
+        apply_plugin_shell_theme(self, self._theme)
+        self.setStyleSheet(build_plugin_qss(self._theme) + build_clip_qss(self._theme))
+        self.empty.setStyleSheet(f"color:{t['tx3']};font-size:12.5px;padding:40px 0;background:transparent;")
+        self.hint.setStyleSheet(f"color:{t['tx3']};font-size:11.5px;background:transparent;")
+        for row in self.rows:
+            if hasattr(row, "apply_theme"):
+                row.apply_theme(self._theme)
 
     # ---- 卡片管理 ----
     def _append_row(self, entry, front=True):
@@ -2402,6 +2889,21 @@ class _ClipCard(QFrame):
         self.btns.move((self.width() - self.btns.width()) // 2, 8)
         self.btns.setVisible(False)                     # 悬停才浮出
         self.btns.raise_()
+        self.apply_theme(getattr(win, "_theme", "dark"))
+
+    def apply_theme(self, theme="dark"):
+        is_dark = (theme != "light")
+        fg = "#d1d7e4" if is_dark else "#1e293b"
+        danger = "#f87171" if is_dark else "#dc2626"
+        self.act_copy.setIcon(icons.lucide_icon("copy", fg, 13))
+        self.act_pin.setIcon(icons.lucide_icon("pin", fg, 13))
+        self.act_edit.setIcon(icons.lucide_icon("pencil", fg, 13))
+        if hasattr(self, "act_send"):
+            self.act_send.setIcon(icons.lucide_icon("smartphone", fg, 13))
+        self.act_del.setIcon(icons.lucide_icon("x", danger, 13))
+        eff = self.btns.graphicsEffect()
+        if isinstance(eff, QGraphicsDropShadowEffect):
+            eff.setColor(QColor(0, 0, 0, 120) if is_dark else QColor(15, 23, 42, 48))
 
     def set_card_size(self, side):
         if side == self.width() and side == self.height():
@@ -2871,34 +3373,15 @@ class SpeedTest:
 
 
 class NetSpeedWidget(QWidget):
-    """悬浮网速条（R93 基准壳）：实时上/下行 + 本次累计 + 一键测速；
-    半透 QFrame 卡片+阴影（半透为用户明确要求保留项），整窗拖动，×/双击/Esc 关闭。
-    浮条紧凑变体：标题栏自适应行高、× 22×22（MASTER §6 变体注）。"""
+    """悬浮网速条（R93 基准壳 + R332 双主题半透浮条同步）：实时上/下行 + 本次累计 + 一键测速；
+    半透 QFrame 卡片+阴影（半透为用户明确要求保留项），整窗拖动，×/双击/Esc 关闭。"""
 
-    def __init__(self):
+    def __init__(self, theme="dark"):
         super().__init__(None)
+        self._theme = "light" if theme == "light" else "dark"
         self.setWindowTitle(f"{C.APP_NAME} · 网速")
         self.setWindowFlags(C.utility_window_flags(on_top=True))
         self.setAttribute(Qt.WA_TranslucentBackground, True)   # 半透保留项
-        self.setStyleSheet(
-            "QLabel{color:#e5e7eb;font-size:12px;background:transparent;"
-            "font-family:'Microsoft YaHei UI';}"
-            "QFrame#nsBody{background:rgba(16,20,30,202);border-radius:10px;"   # R146 收 10
-            "border:1px solid rgba(255,255,255,18);}"
-            "QLabel#ns_title{color:#f9fafb;font-size:13px;font-weight:600;}"
-            "QPushButton{background:transparent;border:none;border-radius:6px;"
-            "color:#9ca3af;font-size:13px;padding:2px 6px;}"
-            "QPushButton:hover{color:#e5e7eb;background:rgba(255,255,255,26);}"
-            "QPushButton#ns_close{background:transparent;border:none;border-radius:6px;padding:0;}"
-            "QPushButton#ns_close:hover{background:rgba(255,255,255,46);}"
-            "QPushButton#ns_close:pressed{background:rgba(255,255,255,68);}"
-            "QPushButton#ns_test{background:rgba(59,130,246,18);"
-            "border:1px solid #4a5bd6;color:#60a5fa;"
-            "font-size:11.5px;padding:2px 12px;border-radius:9px;}"
-            "QPushButton#ns_test:hover{background:rgba(59,130,246,40);color:#fff;}"
-            "QPushButton#ns_test:pressed{background:rgba(59,130,246,64);color:#fff;}"
-            "QPushButton#ns_test:disabled{background:rgba(255,255,255,10);"
-            "border-color:rgba(255,255,255,30);color:#6b7280;}")
         self._drag_at = None
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 12, 12, 12)     # 四边阴影留白（基准壳）
@@ -2916,13 +3399,10 @@ class NetSpeedWidget(QWidget):
         bl.setSpacing(4)
         head = QHBoxLayout()                        # 徽章标题栏（整窗可拖，不再单设 eventFilter）
         head.setSpacing(8)
-        badge = QLabel("速", self.body)
-        badge.setFixedSize(22, 22)
-        badge.setAlignment(Qt.AlignCenter)
-        badge.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
-                            " stop:0 #60a5fa, stop:1 #2563eb); color:#ffffff;"
-                            " font-size:11px; font-weight:700; border-radius:7px;")
-        head.addWidget(badge)
+        self._ns_badge = QLabel(self.body)
+        self._ns_badge.setFixedSize(22, 22)
+        self._ns_badge.setAlignment(Qt.AlignCenter)
+        head.addWidget(self._ns_badge)
         t = QLabel("网速", self.body)
         t.setObjectName("ns_title")          # 选择器名沿用：冒烟固化条款
         head.addWidget(t)
@@ -2934,12 +3414,12 @@ class NetSpeedWidget(QWidget):
         self.test_btn.clicked.connect(self._on_test)
         head.addWidget(self.test_btn)
         add_minimize_button(self, head, 22)
-        x = _HoverLucidePushButton("x", 16, self.body)  # R176：独立 hover 样式与事件状态，不受通用按钮内边距影响
-        x.setObjectName("ns_close")
-        x.setFixedSize(22, 22)
-        x.setToolTip("关闭悬浮网速（Esc）")
-        x.clicked.connect(self.close)
-        head.addWidget(x)
+        self._close_btn = _HoverLucidePushButton("x", 16, self.body, theme=self._theme)
+        self._close_btn.setObjectName("ns_close")
+        self._close_btn.setFixedSize(22, 22)
+        self._close_btn.setToolTip("关闭悬浮网速（Esc）")
+        self._close_btn.clicked.connect(self.close)
+        head.addWidget(self._close_btn)
         bl.addLayout(head)
         self.up = QLabel("↑ 0 B/s", self.body)
         self.dn = QLabel("↓ 0 B/s", self.body)
@@ -2950,19 +3430,15 @@ class NetSpeedWidget(QWidget):
         rate.addStretch(1)
         bl.addLayout(rate)
         self.tot = QLabel("本次累计 ↑ 0 B · ↓ 0 B", self.body)
-        self.tot.setStyleSheet("color:#6b7280;font-size:11px;background:transparent;")
         bl.addWidget(self.tot)
         self.ip_info = QLabel("", self.body)
         self.ip_info.setObjectName("ns_ip_info")
         self.ip_info.setWordWrap(True)
         self.ip_info.setTextFormat(Qt.PlainText)
-        self.ip_info.setStyleSheet("color:#9ca3af;font-size:11px;background:transparent;")
         self.ip_info.hide()
         bl.addWidget(self.ip_info)
         self.res1 = QLabel("", self.body)            # 测速行 1：进行中实时速率 / Ping+下载
-        self.res1.setStyleSheet("color:#e5e7eb;font-size:11.5px;background:transparent;")
         self.res2 = QLabel("", self.body)            # 测速行 2：上传速率（与下载同权亮色）/ 失败原因
-        self.res2.setStyleSheet("color:#e5e7eb;font-size:11.5px;background:transparent;")
         bl.addWidget(self.res1)
         bl.addWidget(self.res2)
         self.res1.hide()
@@ -2975,11 +3451,66 @@ class NetSpeedWidget(QWidget):
         self._poll.timeout.connect(self._poll_test)
         self._s0, self._r0 = self._counters()      # 会话起点，算累计
         self._prev = (self._s0, self._r0)
+        self.apply_theme(self._theme)
         self.timer = QTimer(self)
         self.timer.setInterval(1000)
         self.timer.timeout.connect(self.refresh)
         self.timer.start()
         self.refresh()
+
+    def apply_theme(self, theme="dark"):
+        self._theme = "light" if theme == "light" else "dark"
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        bg = "rgba(20,22,28,216)" if is_dark else "rgba(255,255,255,222)"
+        bd = "rgba(255,255,255,20)" if is_dark else "rgba(58,80,138,44)"
+        hv = "rgba(255,255,255,26)" if is_dark else "rgba(15,23,42,16)"
+        pr = "rgba(255,255,255,44)" if is_dark else "rgba(15,23,42,26)"
+        test_bg = "rgba(59,130,246,24)" if is_dark else "rgba(37,99,235,20)"
+        test_bd = "#60a5fa" if is_dark else "#2563eb"
+        test_fg = "#93c5fd" if is_dark else "#1d4ed8"
+        dis_bg = "rgba(255,255,255,10)" if is_dark else "rgba(15,23,42,10)"
+        dis_bd = "rgba(255,255,255,26)" if is_dark else "rgba(15,23,42,20)"
+        self._ns_badge.setStyleSheet(
+            f"background:rgba(37,99,235,{46 if is_dark else 26}); border-radius:7px;"
+        )
+        self._ns_badge.setPixmap(icons.lucide("gauge", "#60a5fa" if is_dark else "#2563eb", 13, sw=2.0))
+        self.setStyleSheet(
+            f"QLabel{{color:{t['tx']};font-size:12px;background:transparent;"
+            f"font-family:'Segoe UI','Microsoft YaHei UI';}}"
+            f"QFrame#nsBody{{background:{bg};border-radius:10px;border:1px solid {bd};}}"
+            f"QLabel#ns_title{{color:{t['tx']};font-size:13px;font-weight:700;}}"
+            f"QPushButton{{background:transparent;border:none;border-radius:6px;"
+            f"color:{t['tx2']};font-size:13px;padding:2px 6px;}}"
+            f"QPushButton:hover{{color:{t['tx']};background:{hv};}}"
+            f"QPushButton#ns_close{{background:transparent;border:none;border-radius:6px;padding:0;}}"
+            f"QPushButton#ns_close:hover{{background:{hv};}}"
+            f"QPushButton#ns_close:pressed{{background:{pr};}}"
+            f"QPushButton#ns_test{{background:{test_bg};border:1px solid {test_bd};color:{test_fg};"
+            f"font-size:11.5px;font-weight:600;padding:2px 12px;border-radius:8px;}}"
+            f"QPushButton#ns_test:hover{{background:{t['btn_primary']};border-color:{t['btn_primary']};color:#ffffff;}}"
+            f"QPushButton#ns_test:pressed{{background:{t['btn_primary_hover']};color:#ffffff;}}"
+            f"QPushButton#ns_test:disabled{{background:{dis_bg};border-color:{dis_bd};color:{t['tx3']};}}"
+            + G.tooltip_qss(t["name"])
+        )
+        self._close_btn.set_theme(self._theme)
+        if hasattr(self, "btn_minimize") and self.btn_minimize is not None:
+            self.btn_minimize.setStyleSheet(
+                "QToolButton#windowMinimizeButton{background:transparent;border:none;padding:0;border-radius:6px;}"
+                f"QToolButton#windowMinimizeButton:hover{{background:{hv};}}"
+                f"QToolButton#windowMinimizeButton:pressed{{background:{pr};}}"
+            )
+            if hasattr(self.btn_minimize, "set_theme"):
+                self.btn_minimize.set_theme(self._theme)
+            else:
+                self.btn_minimize.setIcon(icons.lucide_icon("minus", t["tx2"], 16))
+        self.tot.setStyleSheet(f"color:{t['tx3']};font-size:11px;background:transparent;")
+        self.ip_info.setStyleSheet(f"color:{t['tx2']};font-size:11px;background:transparent;")
+        self.res1.setStyleSheet(f"color:{t['tx']};font-size:11.5px;background:transparent;")
+        self.res2.setStyleSheet(f"color:{t['tx']};font-size:11.5px;background:transparent;")
+        eff = self.body.graphicsEffect()
+        if isinstance(eff, QGraphicsDropShadowEffect):
+            eff.setColor(QColor(0, 0, 0, 130) if is_dark else QColor(36, 54, 108, 60))
 
     def keyPressEvent(self, ev):
         if ev.key() == Qt.Key_Escape:

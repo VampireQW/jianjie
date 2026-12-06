@@ -96,25 +96,22 @@ def install():
             header.insertWidget(header.indexOf(self.btn_pin), self.mcp_button)
             self.refresh_mcp_status()
             self.tabs = QWidget(self.body)
+            self.tabs.setObjectName('taskTabs')
+            self.tabs.setAttribute(Qt.WA_StyledBackground, True)
             layout = QHBoxLayout(self.tabs)
-            layout.setContentsMargins(2, 0, 2, 4)
-            layout.setSpacing(6)
+            layout.setContentsMargins(3, 3, 3, 3)
+            layout.setSpacing(4)
             self.tab_buttons = {}
             for key, label in (("today", "今日 TODO"), ("backlog", "待办清单")):
                 button = QPushButton(label, self.tabs)
                 button.setCheckable(True)
                 button.setCursor(Qt.PointingHandCursor)
-                button.setMinimumHeight(32)
+                button.setMinimumHeight(30)
                 button.clicked.connect(lambda _, k=key: self.select_tab(k))
                 layout.addWidget(button)
                 self.tab_buttons[key] = button
             self.body.layout().insertWidget(1, self.tabs)
-            self.tabs.setStyleSheet("QPushButton {background:rgba(255,255,255,12);color:#c5cbd5;"
-                                    "border:1px solid rgba(255,255,255,20);border-radius:7px;"
-                                    "padding:4px 8px;font-size:12px;}"
-                                    "QPushButton:checked {background:rgba(59,130,246,50);color:#fff;"
-                                    "border-color:rgba(96,165,250,120);}"
-                                    "QPushButton:hover {border-color:#60a5fa;}")
+            self._apply_local_theme()
             active = self.manager.win.get('task_tab', 'today')
             if active not in self.tab_buttons:
                 active = 'today'
@@ -130,15 +127,71 @@ def install():
                                             dirty=False, count=self.count_lbl.text(), rows=len(self.rows()))}
             self._sync_tab_controls()
 
+        def apply_theme(self, theme="dark"):
+            super().apply_theme(theme)
+            self._apply_local_theme()
+            if getattr(self, "_mcp_info", None) is not None:
+                self._mcp_info.apply_theme(self._theme)
+
+        def _apply_local_theme(self):
+            is_light = (getattr(self, "_theme", "dark") == "light")
+            if hasattr(self, "tabs"):
+                if is_light:
+                    self.tabs.setStyleSheet(
+                        "QWidget#taskTabs {background:rgba(226,234,248,210);border:1px solid rgba(58,80,138,28);"
+                        "border-radius:9px;}"
+                        "QWidget#taskTabs QPushButton {background:transparent;color:#475569;"
+                        "border:1px solid transparent;border-radius:7px;padding:4px 8px;"
+                        "font-size:12px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}"
+                        "QWidget#taskTabs QPushButton:hover {background:rgba(255,255,255,155);color:#0b0f19;}"
+                        "QWidget#taskTabs QPushButton:checked {background:#ffffff;color:#1d4ed8;"
+                        "border:1px solid rgba(37,99,235,76);font-weight:600;}"
+                        "QWidget#taskTabs QPushButton:checked:hover {background:#f8fbff;color:#1e40af;"
+                        "border-color:rgba(37,99,235,115);}"
+                    )
+                else:
+                    self.tabs.setStyleSheet(
+                        "QWidget#taskTabs {background:rgba(255,255,255,10);border:1px solid rgba(255,255,255,18);"
+                        "border-radius:9px;}"
+                        "QWidget#taskTabs QPushButton {background:transparent;color:#9aa5b8;"
+                        "border:1px solid transparent;border-radius:7px;padding:4px 8px;"
+                        "font-size:12px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}"
+                        "QWidget#taskTabs QPushButton:hover {background:rgba(255,255,255,14);color:#e2e8f0;}"
+                        "QWidget#taskTabs QPushButton:checked {background:rgba(59,130,246,56);color:#ffffff;"
+                        "border:1px solid rgba(96,165,250,130);font-weight:600;}"
+                        "QWidget#taskTabs QPushButton:checked:hover {background:rgba(59,130,246,72);"
+                        "border-color:#60a5fa;}"
+                    )
+            if hasattr(self, "mcp_button"):
+                self.refresh_mcp_status()
+
         def refresh_mcp_status(self):
             enabled = bool(getattr(self.manager, 'agent_enabled', lambda: False)())
+            is_light = (getattr(self, "_theme", "dark") == "light")
             self.mcp_button.setToolTip(('本地 MCP 已开启' if enabled else '本地 MCP 未开启')+' · 点击复制 Agent 接入配置')
+            if is_light:
+                base = (
+                    'color:#1d4ed8;background:rgba(37,99,235,30);border:1px solid rgba(37,99,235,72);}'
+                    if enabled else
+                    'color:#475569;background:rgba(15,23,42,14);border:1px solid rgba(15,23,42,26);}'
+                )
+                hv = 'color:#1e40af;background:rgba(37,99,235,46);border-color:rgba(37,99,235,112);'
+                pr = 'color:#1e3a8a;background:rgba(37,99,235,66);'
+            else:
+                base = (
+                    'color:#93c5fd;background:rgba(59,130,246,34);border:1px solid rgba(96,165,250,70);}'
+                    if enabled else
+                    'color:#a4afc1;background:rgba(255,255,255,14);border:1px solid rgba(255,255,255,22);}'
+                )
+                hv = 'color:#e2eeff;background:rgba(96,165,250,48);border-color:rgba(96,165,250,110);'
+                pr = 'background:rgba(96,165,250,68);'
             self.mcp_button.setStyleSheet(
-                'QPushButton#taskMcpEntry{border:none;border-radius:6px;padding:0;font-size:11px;font-weight:600;'
-                +('color:#9cc6ff;background:rgba(59,130,246,28);}' if enabled else
-                  'color:#a4afc1;background:rgba(255,255,255,10);}')
-                +'QPushButton#taskMcpEntry:hover{color:#e2eeff;background:rgba(96,165,250,38);}'
-                'QPushButton#taskMcpEntry:pressed{background:rgba(96,165,250,54);}')
+                'QPushButton#taskMcpEntry{border-radius:6px;padding:0;font-size:11px;font-weight:600;'
+                "font-family:'Segoe UI','Microsoft YaHei UI';"
+                + base
+                + f'QPushButton#taskMcpEntry:hover{{{hv}}}'
+                + f'QPushButton#taskMcpEntry:pressed{{{pr}}}'
+            )
             if self._mcp_info is not None:
                 self._mcp_info.refresh_status()
 
@@ -146,7 +199,7 @@ def install():
             dialog = self._mcp_info
             if dialog is None:
                 from .info import McpInfoDialog
-                dialog = McpInfoDialog(self.manager, self)
+                dialog = McpInfoDialog(self.manager, self, theme=self._theme)
                 self._mcp_info = dialog
                 dialog.setAttribute(Qt.WA_DeleteOnClose, True)
 
@@ -159,6 +212,7 @@ def install():
                 x = max(area.left()+12, min(self.frameGeometry().right()-dialog.width(), area.right()-dialog.width()-12))
                 y = max(area.top()+12, min(self.frameGeometry().top()+42, area.bottom()-dialog.height()-12))
                 dialog.move(x, y)
+            dialog.apply_theme(self._theme)
             dialog.refresh_status()
             dialog.showNormal() if dialog.isMinimized() else dialog.show()
             dialog.raise_()

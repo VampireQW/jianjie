@@ -5,20 +5,23 @@
 完成区默认折叠沉底；500ms 防抖本地 JSON 存储，id/updated/deleted/order 字段为云端同步预留。
 由 R85 自由文本便签按用户真实意图原位改造（热键 action id 复用 note）。"""
 import math
+import re
 import time
 import uuid
 
 from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QEvent,
                             QParallelAnimationGroup, QPoint,
                             QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, Signal)
-from PySide6.QtGui import (QColor, QFont, QIcon, QLinearGradient, QPainter, QPalette,
-                           QPainterPath, QPen, QPixmap, QTextCursor, QTextDocument, QTextOption)
+from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QIcon, QLinearGradient,
+                           QPainter, QPalette, QPainterPath, QPen, QPixmap, QTextCursor,
+                           QTextDocument, QTextOption)
 from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect,
                                QHBoxLayout, QLabel, QMenu, QPlainTextEdit,
                                QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
                                QWidgetAction)
 
 import common as C
+import glass_ui as G
 import icons
 import task_schedule as TS
 
@@ -48,7 +51,7 @@ _DONE_DELAY_MS = 320      # R89 勾选成功过渡：打勾划线停留时长（
 _DONE_ANIM_MS = 260       # 收缩淡出动画时长（下一条随 layout 自动提上来）
 _DRAG_THRESHOLD = 8       # R89 拖拽排序触发位移（px），小于此视为点击/双击
 
-def _paint_task_shadow(painter, rect, bounds):
+def _paint_task_shadow(painter, rect, bounds, theme="dark"):
     """只画外侧阴影，不将输入框和整张列表转成模糊效果的离屏图像。"""
     panel = QPainterPath()
     panel.addRoundedRect(rect, 10, 10)
@@ -57,12 +60,96 @@ def _paint_task_shadow(painter, rect, bounds):
     painter.save()
     painter.setClipPath(outside.subtracted(panel), Qt.IntersectClip)
     painter.setPen(Qt.NoPen)
+    is_light = (theme == "light")
     for spread in range(12, 0, -1):
-        alpha = max(1, round(17 * math.exp(-.5 * (spread / 6) ** 2)))
-        painter.setBrush(QColor(0, 0, 0, alpha))
+        alpha = max(1, round((10 if is_light else 17) * math.exp(-.5 * (spread / 6) ** 2)))
+        painter.setBrush(QColor(36, 54, 108, alpha) if is_light else QColor(0, 0, 0, alpha))
         painter.drawRoundedRect(rect.translated(0, 4).adjusted(-spread, -spread, spread, spread),
                                 10 + spread, 10 + spread)
     painter.restore()
+
+
+def _task_palette(theme="dark"):
+    if theme == "light":
+        return {
+            "bg": "rgba(255,255,255,232)",
+            "bd": "rgba(58,80,138,44)",
+            "tx": "#0b0f19",
+            "muted": "#5b677c",
+            "ctl": "#475569",
+            "overdue": "#dc2626",
+            "hv": "rgba(15,23,42,14)",
+            "row_hv": "rgba(15,23,42,10)",
+            "chk_bg": "rgba(37,99,235,24)",
+            "chk_fg": "#2563eb",
+            "done_bd": "rgba(15,23,42,18)",
+            "scroll": "rgba(15,23,42,40)",
+            "scroll_hv": "rgba(15,23,42,78)",
+            "add_bg": (239, 244, 252, 232),
+            "add_focus_bg": (255, 255, 255, 248),
+            "add_bd": QColor(58, 80, 138, 64),
+            "add_focus_bd": QColor("#2563eb"),
+            "prio_none": QColor(100, 116, 139, 112),
+            "prio_none_hv": QColor("#1e293b"),
+            "row_sep": QColor(15, 23, 42, 16),
+            "grip": QColor(15, 23, 42, 48),
+        }
+    return {
+        "bg": "rgba(20,22,28,214)",
+        "bd": "rgba(255,255,255,20)",
+        "tx": "#f4f6fa",
+        "muted": "#8c97ab",
+        "ctl": "#9ca3af",
+        "overdue": "#fb7185",
+        "hv": "rgba(255,255,255,16)",
+        "row_hv": "rgba(255,255,255,10)",
+        "chk_bg": "rgba(96,165,250,26)",
+        "chk_fg": "#60a5fa",
+        "done_bd": "rgba(255,255,255,14)",
+        "scroll": "rgba(255,255,255,42)",
+        "scroll_hv": "rgba(255,255,255,84)",
+        "add_bg": (255, 255, 255, 14),
+        "add_focus_bg": (255, 255, 255, 22),
+        "add_bd": QColor(255, 255, 255, 34),
+        "add_focus_bd": QColor("#60a5fa"),
+        "prio_none": QColor(156, 163, 175, 118),
+        "prio_none_hv": QColor("#f4f6fa"),
+        "row_sep": QColor(255, 255, 255, 12),
+        "grip": QColor(255, 255, 255, 48),
+    }
+
+
+def build_task_css(theme="dark"):
+    p = _task_palette(theme)
+    return f"""
+QFrame#taskBody {{ background:{p['bg']}; border-radius:10px;
+  border:1px solid {p['bd']}; }}
+QLabel {{ background:transparent; font-family:'Segoe UI','Microsoft YaHei UI'; }}
+QToolButton {{ background:transparent; border:none; color:{p['ctl']};
+  font-size:13px; padding:2px 6px; border-radius:6px; }}
+QToolButton#headBtn {{ font-size:17px; padding:0; }}
+QToolButton:hover {{ background:{p['hv']}; color:{p['tx']}; }}
+QToolButton:checked {{ color:{p['chk_fg']}; background:{p['chk_bg']}; }}
+QPlainTextEdit {{ background:transparent; border:none; color:{p['tx']}; padding:0;
+  placeholder-text-color:{p['muted']}; font-family:'Segoe UI','Microsoft YaHei UI'; }}
+QFrame#taskRow, QFrame#taskRowDone {{ background:transparent; border-radius:6px; }}
+QFrame#taskRow:hover, QFrame#taskRowDone:hover {{ background:{p['row_hv']}; }}
+QToolButton#rowDel {{ color:{p['ctl']}; font-size:13px; padding:0; border-radius:6px; }}
+QToolButton#rowDel:hover {{ color:#ffffff; background:#ef4444; }}
+QToolButton#rowMore {{ color:{p['ctl']}; padding:0; border-radius:6px; }}
+QToolButton#rowMore:hover {{ background:{p['hv']}; }}
+QToolButton:focus {{ border:1px solid {p['chk_fg']}; }}
+QFrame#doneHdr {{ background:transparent; border:none; border-top:1px solid {p['done_bd']}; }}
+QFrame#doneHdr:hover {{ background:{p['row_hv']}; }}
+QScrollArea {{ background:transparent; border:none; }}
+QWidget#taskList {{ background:transparent; }}
+QScrollBar:vertical {{ background:transparent; width:6px; margin:2px; }}
+QScrollBar::handle:vertical {{ background:{p['scroll']}; border-radius:3px; min-height:30px; }}
+QScrollBar::handle:vertical:hover {{ background:{p['scroll_hv']}; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background:transparent; }}
+{G.tooltip_qss(theme)}
+"""
 
 
 _CSS = """
@@ -150,11 +237,12 @@ class _RowCheck(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = self.rect().adjusted(2, 4, -2, -4)       # R130 视觉 14px（滴答同档小框），槽内居中
+        is_light = (getattr(self.window(), "_theme", "dark") == "light")
         if self._on:
             grad = QLinearGradient(r.topLeft(), r.bottomRight())
-            grad.setColorAt(0, QColor("#60a5fa"))
+            grad.setColorAt(0, QColor("#3b82f6"))
             grad.setColorAt(1, QColor("#2563eb"))
-            p.setPen(QPen(QColor(C.UI_TASK_CONTROL), 1.2))
+            p.setPen(Qt.NoPen)
             p.setBrush(grad)
             p.drawRoundedRect(r, 4, 4)
             p.setPen(QPen(QColor("#ffffff"), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
@@ -165,7 +253,8 @@ class _RowCheck(QWidget):
             path.lineTo(r.left() + r.width() * 0.78, r.top() + r.height() * 0.30)
             p.drawPath(path)
         else:
-            p.setPen(QPen(QColor(C.UI_TASK_TEXT if self._hov else C.UI_TASK_CONTROL), 1.5))
+            bd = ("#2563eb" if self._hov else "#64748b") if is_light else ("#f4f6fa" if self._hov else "#9ca3af")
+            p.setPen(QPen(QColor(bd), 1.5))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(r, 4, 4)
         p.end()
@@ -220,8 +309,9 @@ class _PrioBar(QWidget):
             p.setBrush(grad)
             p.drawRoundedRect(QRectF(cx - w / 2, y0, w, bh), w / 2, w / 2)
         else:
-            p.setPen(Qt.NoPen)                        # 无级：3×7 浅痕=「这里能点」的占位提示（R153 同步矮胖，R137 白系 46/hover120）
-            p.setBrush(QColor(C.UI_TASK_TEXT if self._hov else C.UI_TASK_CONTROL))
+            tp = _task_palette(getattr(self.window(), "_theme", "dark"))
+            p.setPen(Qt.NoPen)                        # 无级：3×7 浅痕=「这里能点」的占位提示
+            p.setBrush(tp["prio_none_hv"] if self._hov else tp["prio_none"])
             p.drawRoundedRect(QRectF(cx - 1.5, (self.height() - 7.0) / 2, 3.0, 7.0), 1.5, 1.5)
         p.end()
 
@@ -469,17 +559,109 @@ class _TaskAddBar(QFrame):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        border = C.UI_TASK_PRIORITY_LOW if self._focused else C.UI_TASK_INPUT_BORDER
-        painter.setPen(QPen(QColor(border), 1))
-        painter.setBrush(QColor(*(C.UI_TASK_ADD_FOCUS_BG if self._focused else C.UI_TASK_ADD_BG)))
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), C.UI_RADIUS, C.UI_RADIUS)
+        p = _task_palette(getattr(self.window(), "_theme", "dark"))
+        border = p["add_focus_bd"] if self._focused else p["add_bd"]
+        painter.setPen(QPen(QColor(border), 1.2 if self._focused else 1.0))
+        painter.setBrush(QColor(*(p["add_focus_bg"] if self._focused else p["add_bg"])))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 9, 9)
+
+
+class _WrapTaskLabel(QLabel):
+    """支持超长无空格串（密钥/URL/长英文）任意位置折行的标签：绝不撑宽父布局或触发横向滚动条。"""
+
+    _COLOR_RE = re.compile(r"(?:^|[;\s])color\s*:\s*([^;}\s]+)", re.IGNORECASE)
+
+    def __init__(self, text="", parent=None, min_line_h=22):
+        super().__init__(text, parent)
+        self._min_line_h = int(min_line_h)
+        self._text_color = None
+        self._doc = QTextDocument(self)
+        self._doc.setDocumentMargin(0)
+        opt = QTextOption(Qt.AlignLeft | Qt.AlignTop)
+        opt.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        self._doc.setDefaultTextOption(opt)
+        self.setWordWrap(True)
+        pol = QSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        pol.setHeightForWidth(True)
+        self.setSizePolicy(pol)
+        if self._min_line_h > 0:
+            self.setMinimumHeight(self._min_line_h)
+        self._sync_doc()
+
+    def _sync_doc(self):
+        self._doc.setDefaultFont(self.font())
+        self._doc.setPlainText(self.text())
+        self.updateGeometry()
+        self.update()
+
+    def _top_pad(self):
+        if self._min_line_h <= 0:
+            return 0.0
+        return max(0.0, (self._min_line_h - self.fontMetrics().height()) / 2.0)
+
+    def setText(self, text):
+        super().setText(text)
+        self._sync_doc()
+
+    def setFont(self, font):
+        super().setFont(font)
+        self._sync_doc()
+
+    def setStyleSheet(self, sheet):
+        super().setStyleSheet(sheet)
+        m = self._COLOR_RE.search(sheet or "")
+        if m:
+            c = QColor(m.group(1))
+            if c.isValid():
+                self._text_color = c
+        self.update()
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        w = max(1, int(width))
+        self._doc.setDefaultFont(self.font())
+        self._doc.setTextWidth(w)
+        pad = self._top_pad()
+        return max(self._min_line_h, math.ceil(self._doc.size().height() + pad * 2))
+
+    def minimumSizeHint(self):
+        w = self.width() if self.width() > 1 else 120
+        return QSize(0, self.heightForWidth(w))
+
+    def sizeHint(self):
+        w = self.width() if self.width() > 1 else 220
+        return QSize(0, self.heightForWidth(w))
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        if ev.size().width() != ev.oldSize().width():
+            self.updateGeometry()
+
+    def paintEvent(self, ev):
+        if not self.text():
+            return
+        w = max(1, self.width())
+        self._doc.setDefaultFont(self.font())
+        self._doc.setTextWidth(w)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+        p.translate(0.0, self._top_pad())
+        ctx = QAbstractTextDocumentLayout.PaintContext()
+        col = self._text_color if (self._text_color is not None and self._text_color.isValid()) \
+            else self.palette().color(QPalette.WindowText)
+        ctx.palette.setColor(QPalette.Text, col)
+        self._doc.documentLayout().draw(p, ctx)
+        p.end()
 
 
 class _SmoothTaskScrollArea(QScrollArea):
-    """鼠标滚轮短缓动；触控板像素滚动保持原生逐像素响应。"""
+    """鼠标滚轮短缓动；触控板像素滚动保持原生逐像素响应；永久禁用横向滚动条。"""
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         bar = self.verticalScrollBar()
         self._wheel_anim = QPropertyAnimation(bar, b"value", self)
         self._wheel_anim.setDuration(180)
@@ -529,7 +711,7 @@ class TaskRow(QFrame):
         self.widget = widget                       # TaskWidget 回调宿主
         self.task = task
         self.done = done
-        self._render_key = self.render_key(task, done)
+        self._render_key = self.render_key(task, done, getattr(widget, "_theme", "dark"))
         self._completing = False                   # 完成过渡进行中
         self._committed = False                    # 过渡已落数据（防二次提交）
         self._trans_to_done = done                 # 本次过渡目标态
@@ -550,27 +732,28 @@ class TaskRow(QFrame):
         self.prio_bar = _PrioBar(self, task.get("prio", 0))   # R128 优先级竖线（与勾选框同高）
         lay.addWidget(self.prio_bar, 0, Qt.AlignTop)
 
-        self.label = QLabel(task.get("text", ""), self)
-        self.label.setWordWrap(True)               # R127 长任务全部展示（不收单行）
+        self.label = _WrapTaskLabel(task.get("text", ""), self, min_line_h=22)
         f = self.label.font()
         f.setStrikeOut(done)                       # 完成态划线（照滴答清单）
         f.setPixelSize(14)                         # R125 照滴答清单：字号加大
         self.label.setFont(f)
+        _tp = _task_palette(getattr(widget, "_theme", "dark"))
         self.label.setStyleSheet(
-            "color:%s; background:transparent;" % (C.UI_TASK_MUTED if done else C.UI_TASK_TEXT))
+            "color:%s; background:transparent;" % (_tp["muted"] if done else _tp["tx"]))
         self.content = QWidget(self)
         self.content_lay = QVBoxLayout(self.content)
         self.content_lay.setContentsMargins(0, 0, 0, 0)
         self.content_lay.setSpacing(4)
-        self.label.setMinimumHeight(22)
         self.content_lay.addWidget(self.label)
-        self.meta = QLabel(TS.metadata(task), self.content)
-        self.meta.setWordWrap(True)
-        self.meta.setStyleSheet(f"color:{C.UI_TASK_MUTED}; font-size:11px; background:transparent;")
+        self.meta = _WrapTaskLabel(TS.metadata(task), self.content, min_line_h=0)
+        mf = self.meta.font()
+        mf.setPixelSize(11)
+        self.meta.setFont(mf)
+        self.meta.setStyleSheet(f"color:{_tp['muted']}; font-size:11px; background:transparent;")
         day = TS.due_date(task)
         if day and day < TS.date.today() and not done:
             self.meta.setText("已逾期 · " + self.meta.text())
-            self.meta.setStyleSheet(f"color:{C.UI_TASK_OVERDUE}; font-size:11px; background:transparent;")
+            self.meta.setStyleSheet(f"color:{_tp['overdue']}; font-size:11px; background:transparent;")
         self.meta.setVisible(bool(self.meta.text()))
         self.content_lay.addWidget(self.meta)
         lay.addWidget(self.content, 1, Qt.AlignTop)
@@ -583,7 +766,7 @@ class TaskRow(QFrame):
         slot_lay.setSpacing(0)
         self.btn_del = QToolButton(self.delete_slot)
         self.btn_del.setObjectName("rowMore")
-        self.btn_del.setIcon(icons.lucide_icon("ellipsis", C.UI_TASK_CONTROL, 16))
+        self.btn_del.setIcon(icons.lucide_icon("ellipsis", _tp["ctl"], 16))
         self.btn_del.setIconSize(QSize(16, 16))
         self.btn_del.setToolTip("截止日期、提醒与删除")
         self.btn_del.setCursor(Qt.PointingHandCursor)
@@ -594,10 +777,10 @@ class TaskRow(QFrame):
         lay.addWidget(self.delete_slot, 0, Qt.AlignVCenter)  # 多行任务的删除槽保持垂直居中
 
     @staticmethod
-    def render_key(task, done):
+    def render_key(task, done, theme="dark"):
         day = TS.due_date(task)
         return (task.get("text", ""), task.get("prio", 0), bool(done), TS.metadata(task),
-                bool(day and day < TS.date.today() and not done))
+                bool(day and day < TS.date.today() and not done), theme)
 
     # ---------- 勾选成功过渡 ----------
     def _on_toggled(self, on):
@@ -617,8 +800,9 @@ class TaskRow(QFrame):
         f = self.label.font()
         f.setStrikeOut(to_done)
         self.label.setFont(f)
+        _tp = _task_palette(getattr(self.widget, "_theme", "dark"))
         self.label.setStyleSheet(
-            "color:%s; background:transparent;" % (C.UI_TASK_MUTED if to_done else C.UI_TASK_TEXT))
+            "color:%s; background:transparent;" % (_tp["muted"] if to_done else _tp["tx"]))
         self._c_t = QTimer(self)
         self._c_t.setSingleShot(True)
         self._c_t.timeout.connect(self._start_shrink)
@@ -669,8 +853,9 @@ class TaskRow(QFrame):
         f = self.label.font()
         f.setStrikeOut(self.done)
         self.label.setFont(f)
+        _tp = _task_palette(getattr(self.widget, "_theme", "dark"))
         self.label.setStyleSheet(
-            "color:%s; background:transparent;" % (C.UI_TASK_MUTED if self.done else C.UI_TASK_TEXT))
+            "color:%s; background:transparent;" % (_tp["muted"] if self.done else _tp["tx"]))
 
     # ---------- 拖拽排序 ----------
     def mousePressEvent(self, ev):
@@ -707,7 +892,7 @@ class TaskRow(QFrame):
         """R130：分隔线自绘——从文字左缘起笔画到行右缘（勾选框/竖线区不穿线，滴答同款缩进）。"""
         super().paintEvent(ev)
         p = QPainter(self)
-        p.setPen(QColor(255, 255, 255, 9))              # R137 黑透回归（R89 原值行底细分隔线）
+        p.setPen(_task_palette(getattr(self.widget, "_theme", "dark"))["row_sep"])
         p.drawLine(self.content.x(), self.height() - 1, self.width() - 8, self.height() - 1)
         p.end()
 
@@ -742,18 +927,19 @@ class _DoneHdr(QFrame):
         h = QHBoxLayout(self)
         h.setContentsMargins(12, 6, 8, 0)
         h.setSpacing(4)
+        _tp = _task_palette(getattr(widget, "_theme", "dark"))
         self.arrow = QLabel("▸" if widget._done_collapsed else "▾", self)
-        self.arrow.setStyleSheet(f"color:{C.UI_TASK_MUTED}; font-size:12px; background:transparent;")
+        self.arrow.setStyleSheet(f"color:{_tp['muted']}; font-size:12px; background:transparent;")
         h.addWidget(self.arrow)
         lb = QLabel(f"已完成 {n}", self)
-        lb.setStyleSheet(f"color:{C.UI_TASK_MUTED}; font-size:12px; background:transparent;")
+        lb.setStyleSheet(f"color:{_tp['muted']}; font-size:12px; background:transparent;")
         h.addWidget(lb)
         h.addStretch()
         clr = QToolButton(self)
         clr.setText("清除")
         clr.setToolTip("删除全部已完成任务")
         clr.setCursor(Qt.PointingHandCursor)
-        clr.setStyleSheet(f"font-size:12px; color:{C.UI_TASK_CONTROL};")
+        clr.setStyleSheet(f"font-size:12px; color:{_tp['ctl']};")
         clr.clicked.connect(lambda: widget.confirm_clear_done(clr))
         h.addWidget(clr)
 
@@ -789,9 +975,12 @@ class TaskWidget(QWidget):
     """任务清单窗口：标题栏拖动 / 添加行（回车连记＋优先级竖条）/
     待办（可拖拽排序）＋已完成（默认折叠沉底）/ 一键清除完成 / 右下角缩放 / 钉置顶。"""
 
-    def __init__(self, manager):
+    def __init__(self, manager, theme=None):
         super().__init__(None)
         self.manager = manager
+        if theme is None and getattr(manager, "ctl", None) is not None and hasattr(manager.ctl, "S"):
+            theme = manager.ctl.S.get("theme", "light")
+        self._theme = "light" if theme == "light" else "dark"
         self._drag_off = None
         self._prio = 0                             # 添加行当前优先级
         self._draft_schedule = {}
@@ -923,8 +1112,49 @@ class TaskWidget(QWidget):
         self._save_t.timeout.connect(self.manager.save)
         self._edge_resizer.resizeFinished.connect(self._save_window_geometry)
 
-        self.setStyleSheet(_CSS)
+        self.apply_theme(self._theme)
+
+    def apply_theme(self, theme="dark"):
+        self._theme = "light" if theme == "light" else "dark"
+        p = _task_palette(self._theme)
+        self.setStyleSheet(build_task_css(self._theme))
+        self.title.setStyleSheet(f"color:{p['tx']}; font-size:17px; font-weight:700; background:transparent;")
+        self.count_lbl.setStyleSheet(f"color:{p['muted']}; font-size:12px; background:transparent;")
+        self._sync_pin_icon(self._pinned)
+        self.btn_hide.setIcon(icons.lucide_icon("x", p["ctl"], 16))
+        if hasattr(self, "btn_minimize") and self.btn_minimize is not None:
+            is_light = (self._theme == "light")
+            hv = "rgba(15,23,42,14)" if is_light else "rgba(255,255,255,16)"
+            pr = "rgba(15,23,42,24)" if is_light else "rgba(255,255,255,28)"
+            self.btn_minimize.setStyleSheet(
+                "QToolButton#windowMinimizeButton{background:transparent;border:none;padding:0;border-radius:6px;}"
+                f"QToolButton#windowMinimizeButton:hover{{background:{hv};}}"
+                f"QToolButton#windowMinimizeButton:pressed{{background:{pr};}}")
+            if hasattr(self.btn_minimize, "set_theme"):
+                self.btn_minimize.set_theme(self._theme)
+            else:
+                self.btn_minimize.setIcon(icons.lucide_icon("minus", p["ctl"], 16))
+        self.add_plus.setPixmap(icons.lucide("plus", p["ctl"], 15))
+        self.add_prio_bar.update()
+        self.inp.setStyleSheet(f"background:transparent; border:none; color:{p['tx']}; padding:0px;")
+        pal = self.inp.palette()
+        pal.setColor(QPalette.Text, QColor(p["tx"]))
+        pal.setColor(QPalette.PlaceholderText, QColor(p["muted"]))
+        self.inp.setPalette(pal)
+        self.inp.viewport().setPalette(pal)
+        self.add_meta.setStyleSheet(f"color:{p['muted']}; font-size:11px; background:transparent;")
+        self.add_more.setIcon(icons.lucide_icon("ellipsis", p["ctl"], 16))
+        self.add_row.update()
+        # Clear cached empty widget so it picks up new muted color cleanly
+        for i in range(self.list_lay.count() - 1):
+            w = self.list_lay.itemAt(i).widget()
+            if w is not None and w.objectName() == "taskEmpty":
+                self.list_lay.removeWidget(w)
+                w.hide()
+                w.deleteLater()
+                break
         self.rebuild()
+        self.update()
 
     def ensure_on_screen(self):
         screens = QApplication.screens()
@@ -980,7 +1210,7 @@ class TaskWidget(QWidget):
 
         def task_row(task, completed):
             row = old_rows.get((task["id"], completed))
-            if row is None or row._render_key != TaskRow.render_key(task, completed):
+            if row is None or row._render_key != TaskRow.render_key(task, completed, self._theme):
                 return TaskRow(self, task, completed)
             row.task = task
             return row
@@ -1002,11 +1232,12 @@ class TaskWidget(QWidget):
                 el.addWidget(eb, 0, Qt.AlignHCenter)
                 et = QLabel("暂无任务", empty)
                 et.setAlignment(Qt.AlignCenter)
-                et.setStyleSheet(f"color:{C.UI_TASK_MUTED}; font-size:13px; background:transparent;")
+                _ep = _task_palette(self._theme)
+                et.setStyleSheet(f"color:{_ep['muted']}; font-size:13px; background:transparent;")
                 el.addWidget(et)
                 es = QLabel("在上方输入，回车随手记", empty)
                 es.setAlignment(Qt.AlignCenter)
-                es.setStyleSheet(f"color:{C.UI_TASK_MUTED}; font-size:11px; background:transparent;")
+                es.setStyleSheet(f"color:{_ep['muted']}; font-size:11px; background:transparent;")
                 el.addWidget(es)
             desired.append(empty)
         for t in todo:
@@ -1098,10 +1329,25 @@ class TaskWidget(QWidget):
         menu._anchor_point = point
         menu.popup(point)
 
+    def _menu_qss(self):
+        t = G.tokens(getattr(self, "_theme", "dark"))
+        is_dark = t["is_dark"]
+        bg = "#1c1e24" if is_dark else "#ffffff"
+        bd = "rgba(255,255,255,20)" if is_dark else "rgba(58,80,138,40)"
+        hv = "rgba(59,130,246,42)" if is_dark else "rgba(37,99,235,22)"
+        return (
+            f"QMenu{{background:{bg};color:{t['tx']};border:1px solid {bd};border-radius:8px;padding:4px;"
+            f"font-family:'Segoe UI','Microsoft YaHei UI';font-size:12px;}}"
+            f"QMenu::item{{padding:6px 14px;border-radius:6px;}}"
+            f"QMenu::item:selected{{background:{hv};color:{t['tx']};}}"
+            f"QMenu::item:disabled{{color:{t['tx3']};}}"
+            f"QMenu::separator{{height:1px;background:{t['div_css']};margin:4px 8px;}}"
+        )
+
     def _prio_menu(self, current, on_pick):
-        """R98：优先级下拉（无/低/中/高 色点＋当前对号着色）。"""
+        """R98/R334：优先级下拉（浅/暗双主题同步）。"""
         m = QMenu(self)
-        m.setStyleSheet(C.UI_MENU_QSS)
+        m.setStyleSheet(self._menu_qss())
         for p in (0, 1, 2, 3):
             act = m.addAction(_dot_icon(PRIO_COLORS[p]), PRIO_TIPS[p])
             act.setCheckable(True)
@@ -1113,23 +1359,28 @@ class TaskWidget(QWidget):
         self.manager.set_done(tid, on)
 
     def _confirm_destructive(self, text, action_text, anchor, on_confirm):
-        """将二次确认贴在触发按钮旁；点空白或按 Esc 自动取消。"""
+        """将二次确认贴在触发按钮旁；点空白或按 Esc 自动取消（R334 浅/暗双主题）。"""
         if getattr(self, "_delete_menu", None) is not None:
             self._delete_menu.close()
+        t = G.tokens(getattr(self, "_theme", "dark"))
+        is_dark = t["is_dark"]
+        c_bg = "#23252c" if is_dark else "#e6ecf7"
+        c_hv = "#2d303a" if is_dark else "#d8e1f0"
+        c_bd = "rgba(255,255,255,20)" if is_dark else "rgba(15,23,42,18)"
         menu = QMenu(self)
         menu.setObjectName("deleteConfirmPopup")
-        menu.setStyleSheet(C.UI_MENU_QSS + f"""
+        menu.setStyleSheet(self._menu_qss() + f"""
             QMenu#deleteConfirmPopup {{ padding:0; }}
             QWidget#deletePopupContent {{ background:transparent; }}
-            QLabel#deletePopupText {{ color:{C.UI_TEXT}; font-size:12px; }}
+            QLabel#deletePopupText {{ color:{t['tx']}; font-size:12px; background:transparent; }}
             QToolButton#deletePopupCancel, QToolButton#deletePopupConfirm {{
-                min-width:54px; height:26px; padding:0 8px; border-radius:5px;
-                border:1px solid {C.UI_BORDER}; color:{C.UI_TEXT2};
-                background:rgba(255,255,255,8); font-size:12px;
+                min-width:54px; height:26px; padding:0 10px; border-radius:7px;
+                border:1px solid {c_bd}; color:{t['tx']};
+                background:{c_bg}; font-size:12px; font-family:'Segoe UI','Microsoft YaHei UI';
             }}
-            QToolButton#deletePopupCancel:hover {{ background:rgba(255,255,255,18); color:{C.UI_TEXT}; }}
-            QToolButton#deletePopupConfirm {{ border:none; background:{C.UI_DANGER}; color:{C.UI_TEXT}; }}
-            QToolButton#deletePopupConfirm:hover {{ background:{C.UI_DANGER}; color:{C.UI_TEXT}; }}
+            QToolButton#deletePopupCancel:hover {{ background:{c_hv}; color:{t['tx']}; }}
+            QToolButton#deletePopupConfirm {{ border:none; background:#dc2626; color:#ffffff; font-weight:600; }}
+            QToolButton#deletePopupConfirm:hover {{ background:#ef4444; color:#ffffff; }}
         """)
         content = QWidget(menu)
         content.setObjectName("deletePopupContent")
@@ -1262,7 +1513,7 @@ class TaskWidget(QWidget):
         # 透明底/无边框/白字与行标签完全同貌，零「进入文本框」跳变——
         # 同步根治点②：R133 浅色遗留 color:#1d1d2b 深字在黑透壳上看不清（R137 换肤漏网）；
         # QPlainTextEdit 样式不声明字号，保留上方 setFont 与任务行一致。
-        ed.setStyleSheet(f"background:transparent; border:none; color:{C.UI_TASK_TEXT}; padding:0px;")
+        ed.setStyleSheet(f"background:transparent; border:none; color:{_task_palette(self._theme)['tx']}; padding:0px;")
         ed.resize(max(1, row.label.width()), max(22, row.label.height()))
         ed.setPlainText(row.task.get("text", ""))
         ed.setHeightFloor(max(22, row.label.height()))     # 多行任务进编辑行高不跳
@@ -1316,9 +1567,10 @@ class TaskWidget(QWidget):
                 "ontop": self._pinned}                   # R150：钉态读 _pinned（flags 全程无 StaysOnTop）
 
     def _sync_pin_icon(self, on):
-        """R88/R128：钉选中=蓝图标，未选=灰图标；checked 与置顶标志同源；R137 钉 14px 与叉 20px 视觉拉齐。"""
+        """R88/R128：钉选中=蓝图标，未选=次文本灰图标；checked 与置顶标志同源。"""
+        p = _task_palette(getattr(self, "_theme", "dark"))
         self.btn_pin.setChecked(on)
-        self.btn_pin.setIcon(icons.lucide_icon("pin", C.UI_TASK_TEXT if on else C.UI_TASK_CONTROL, 14))
+        self.btn_pin.setIcon(icons.lucide_icon("pin", p["chk_fg"] if on else p["ctl"], 14))
 
     def toggle_pin(self):
         on = not self._pinned
@@ -1382,8 +1634,8 @@ class TaskWidget(QWidget):
         x1, y1 = g.right() - 4, g.bottom() - 4
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        _paint_task_shadow(p, QRectF(g), QRectF(self.rect()))
-        p.setPen(QPen(QColor(255, 255, 255, 48), 1.6, Qt.SolidLine, Qt.RoundCap))   # R137 黑透回归
+        _paint_task_shadow(p, QRectF(g), QRectF(self.rect()), getattr(self, "_theme", "dark"))
+        p.setPen(QPen(_task_palette(getattr(self, "_theme", "dark"))["grip"], 1.6, Qt.SolidLine, Qt.RoundCap))
         for i in (10, 6, 2):                         # 三条短斜线收在卡片右下内角
             p.drawLine(x1 - i, y1, x1, y1 - i)
         p.end()
@@ -1430,7 +1682,11 @@ class TaskManager:
         if self.widget is None:
             self.widget = TaskWidget(self)
         else:
-            self.widget.rebuild()
+            cur_t = self.ctl.S.get("theme", "light") if (self.ctl is not None and hasattr(self.ctl, "S")) else self.widget._theme
+            if getattr(self.widget, "_theme", None) != cur_t:
+                self.widget.apply_theme(cur_t)
+            else:
+                self.widget.rebuild()
         if self.widget.isMinimized():
             self.widget.showNormal()
         self.widget.ensure_on_screen()

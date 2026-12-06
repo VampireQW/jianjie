@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QFr
                                QHBoxLayout, QLabel, QMenu, QPushButton, QTimeEdit,
                                QVBoxLayout, QWidget)
 import common as C
+import glass_ui as G
 import icons
 from polished_controls import SurfaceButton, crisp_window_shadow
 from task_nudge_policy import DAILY_LIMIT, PREFIX, NudgePolicy, configuration, today_tasks
@@ -49,21 +50,16 @@ class TaskNudgeCard(QWidget):
         root.setContentsMargins(8, 8, 8, 8)
         self.body = QFrame(self)
         self.body.setObjectName("taskNudgeBody")
-        self.body.setStyleSheet("QFrame#taskNudgeBody{background:#141c29;border-radius:12px;}"
-                                "QLabel{background:transparent;color:#e7eef9;}"
-                                "QMenu{font-family:'Microsoft YaHei UI';}")
         root.addWidget(self.body)
         layout = QVBoxLayout(self.body)
         layout.setContentsMargins(16, 12, 12, 14)
         layout.setSpacing(10)
         header = QHBoxLayout()
         header.setSpacing(8)
-        badge = QLabel(self.body)
-        badge.setPixmap(icons.lucide_icon("list-todo", "#83b6ff", 18).pixmap(18, 18))
-        badge.setFixedSize(20, 24)
-        header.addWidget(badge)
+        self._badge = QLabel(self.body)
+        self._badge.setFixedSize(20, 24)
+        header.addWidget(self._badge)
         self.title = QLabel(self.body)
-        self.title.setStyleSheet("font-size:13px;font-weight:600;")
         header.addWidget(self.title, 1)
         self.close_button = self.icon_button("x", "关闭本次提醒", "close")
         header.addWidget(self.close_button)
@@ -72,7 +68,6 @@ class TaskNudgeCard(QWidget):
         for _ in range(2):
             label = QLabel(self.body)
             label.setTextFormat(Qt.PlainText)
-            label.setStyleSheet("color:#b9c6d9;font-size:12px;")
             label.setMinimumHeight(20)
             self.labels.append(label)
             layout.addWidget(label)
@@ -90,10 +85,8 @@ class TaskNudgeCard(QWidget):
         footer.addWidget(self.more_button)
         layout.addLayout(footer)
         self.caption = QLabel(self.body)
-        self.caption.setStyleSheet("font-size:10px;color:#7f90a8;")
         layout.addWidget(self.caption)
         self.menu = QMenu(self)
-        self.menu.setStyleSheet(C.UI_MENU_QSS)
         self.menu.addAction("今天不再提醒", lambda: self.dismiss("mute"))
         self.menu.addAction("提醒设置…", lambda: self.dismiss("settings"))
         self.more_button.clicked.connect(self.open_menu)
@@ -103,7 +96,8 @@ class TaskNudgeCard(QWidget):
         self.timer.timeout.connect(lambda: self.dismiss("timeout"))
         self.remaining = 10000
         self.task_ids = []
-        crisp_window_shadow(self, self.body, 12)
+        crisp_window_shadow(self, self.body, 10)
+        self.apply_theme()
 
     def icon_button(self, icon, tip, action=None):
         button = QPushButton(self.body)
@@ -136,7 +130,48 @@ class TaskNudgeCard(QWidget):
     def reposition(self):
         C.position_screen_notice(self, self.settings)
 
+    def apply_theme(self, theme=None):
+        resolved = theme or (self.settings.get("theme", "light") if isinstance(self.settings, dict) else "dark")
+        self._theme = "light" if resolved == "light" else "dark"
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        bg = "#14151a" if is_dark else "#ffffff"
+        bd = "rgba(255,255,255,20)" if is_dark else "rgba(58,80,138,40)"
+        hv = "rgba(255,255,255,20)" if is_dark else "rgba(15,23,42,14)"
+        pr = "rgba(255,255,255,32)" if is_dark else "rgba(15,23,42,22)"
+        self.body.setStyleSheet(
+            f"QFrame#taskNudgeBody{{background:{bg};border:1px solid {bd};border-radius:10px;}}"
+            f"QLabel{{background:transparent;color:{t['tx']};font-family:'Segoe UI','Microsoft YaHei UI';}}"
+        )
+        self._badge.setPixmap(icons.lucide_icon("list-todo", t["accent"], 18).pixmap(18, 18))
+        self.title.setStyleSheet(f"font-size:13px;font-weight:700;color:{t['tx']};background:transparent;")
+        for label in self.labels:
+            label.setStyleSheet(f"color:{t['tx2']};font-size:12px;background:transparent;")
+        self.caption.setStyleSheet(f"font-size:10px;color:{t['tx3']};background:transparent;")
+        self.view_button.set_theme(self._theme)
+        self.snooze_button.set_theme(self._theme)
+        ib_qss = (
+            "QPushButton{border:none;background:transparent;border-radius:6px;}"
+            f"QPushButton:hover{{background:{hv};}}"
+            f"QPushButton:pressed{{background:{pr};}}"
+        )
+        self.close_button.setIcon(icons.lucide_icon("x", t["tx2"], 16))
+        self.close_button.setStyleSheet(ib_qss)
+        self.more_button.setIcon(icons.lucide_icon("ellipsis", t["tx2"], 16))
+        self.more_button.setStyleSheet(ib_qss)
+        menu_bg = "#1c1e24" if is_dark else "#ffffff"
+        menu_hv = "rgba(59,130,246,40)" if is_dark else "rgba(37,99,235,20)"
+        self.menu.setStyleSheet(
+            f"QMenu{{background:{menu_bg};color:{t['tx']};border:1px solid {bd};border-radius:8px;padding:4px;"
+            f"font-family:'Segoe UI','Microsoft YaHei UI';font-size:12px;}}"
+            f"QMenu::item{{padding:6px 14px;border-radius:6px;}}"
+            f"QMenu::item:selected{{background:{menu_hv};color:{t['tx']};}}"
+        )
+        if hasattr(self, "_crisp_shadow"):
+            self._crisp_shadow.set_theme(self._theme)
+
     def present(self, rows, total, count):
+        self.apply_theme()
         self.render(rows, total, count)
         self.reposition()
         self.show()
@@ -375,7 +410,10 @@ class NudgeSettings(QWidget):
         self.group.setExclusive(True)
         self.frequencies = {}
         for value, text in ((30, "约半小时"), (60, "约 1 小时"), (120, "约 2 小时")):
-            button = SurfaceButton(text, self, variant="tab", pixels=11)
+            button = QPushButton(text, self)
+            button.setObjectName("settingChoice")
+            button.setAutoDefault(False)
+            button.setCursor(Qt.PointingHandCursor)
             button.setFixedSize(78, 32)
             button.setCheckable(True)
             self.group.addButton(button, value)
@@ -391,26 +429,40 @@ class NudgeSettings(QWidget):
             edit.setDisplayFormat("HH:mm")
             edit.setButtonSymbols(QAbstractSpinBox.NoButtons)
             edit.setFixedSize(90, 32)
-            edit.setStyleSheet("QTimeEdit{background:#141c29;color:#dbe8fa;border:1px solid #35445a;"
-                               "border-radius:6px;padding:4px 12px;font-size:12px;selection-background-color:#315f9c;}"
-                               "QTimeEdit:focus{border-color:#73adfc;}QTimeEdit:disabled{color:#708099;}")
         row.addWidget(self.start)
         row.addWidget(QLabel("—", self))
         row.addWidget(self.end)
         options.addLayout(row)
         layout.addWidget(self.options)
         self.error = QLabel(self)
-        self.error.setStyleSheet("font-size:11px;color:#f3a9a9;")
+        self.error.setStyleSheet("font-size:11px;color:#ef4444;")
         self.error.hide()
         layout.addWidget(self.error)
-        hint = QLabel("间隔会自动错开，每天最多 6 次。首次等待 10 分钟；截图、录屏时暂缓。位置跟随上方 Toast 设置。", self)
-        hint.setWordWrap(True)
-        hint.setStyleSheet(f"color:{C.UI_TEXT2};font-size:11px;")
-        layout.addWidget(hint)
+        self._hint = QLabel("间隔会自动错开，每天最多 6 次。首次等待 10 分钟；截图、录屏时暂缓。位置跟随上方 Toast 设置。", self)
+        self._hint.setWordWrap(True)
+        layout.addWidget(self._hint)
+        self.apply_theme(settings.get("theme", "dark"))
         self.set_configuration(settings)
         self.toggle.toggled.connect(lambda enabled: self.changed.emit({PREFIX + "enabled": enabled}))
         self.start.editingFinished.connect(self.time_changed)
         self.end.editingFinished.connect(self.time_changed)
+
+    def apply_theme(self, theme="dark"):
+        import glass_ui as G
+        t = G.tokens(theme)
+        edit_qss = (
+            f"QTimeEdit{{background:{t['input_bg_css']};color:{t['tx']};"
+            f"border:1px solid {t['input_border_css']};border-radius:6px;"
+            f"padding:4px 12px;font-size:12px;font-family:'Microsoft YaHei UI','Segoe UI';"
+            f"selection-background-color:{t['accent']};}}"
+            f"QTimeEdit:focus{{border-color:{t['accent']};}}"
+            f"QTimeEdit:disabled{{color:{t['tx3']};}}"
+        )
+        self.start.setStyleSheet(edit_qss)
+        self.end.setStyleSheet(edit_qss)
+        self._hint.setStyleSheet(f"color:{t['tx3']};font-size:11px;background:transparent;")
+        if hasattr(self.toggle, "set_theme"):
+            self.toggle.set_theme(theme)
 
     def time_changed(self):
         valid = self.start.time() < self.end.time()

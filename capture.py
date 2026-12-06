@@ -186,21 +186,21 @@ class TextBackgroundColorDialog(QColorDialog):
         layout = self.layout()
         layout.setContentsMargins(16, 14, 16, 16)
         layout.setSpacing(10)
-        self.setStyleSheet(f"""
-            QColorDialog {{ background:{C.UI_BG_CARD}; }}
-            QLabel {{ color:{C.UI_TEXT2}; font-size:12px; }}
-            QLineEdit, QSpinBox {{ background:{C.UI_POPUP_BG}; color:{C.UI_TEXT};
-                border:1px solid #303949; border-radius:6px; padding:3px 7px;
-                selection-background-color:#285ea8; }}
-            QSpinBox QLineEdit {{ border:none; padding:0; background:transparent; }}
-            QLineEdit:focus, QSpinBox:focus {{ border-color:{C.UI_ACCENT}; }}
-            QPushButton {{ background:#232b3a; color:{C.UI_TEXT};
-                border:1px solid transparent; border-radius:7px; min-height:29px;
-                padding:0 12px; font-size:12px; }}
-            QPushButton:hover {{ background:#303d53; }}
-            QPushButton:focus {{ border-color:#8cbcf8; }}
-            QPushButton#applyBackground {{ background:{C.UI_BADGE_TO}; color:white; font-weight:600; }}
-            QPushButton#applyBackground:hover {{ background:#1d4ed8; }}
+        self.setStyleSheet("""
+            QColorDialog { background:#14151a; font-family:'Segoe UI','Microsoft YaHei UI'; }
+            QLabel { color:#bdc7d7; font-size:12px; }
+            QLineEdit, QSpinBox { background:#111216; color:#f4f6fa;
+                border:1px solid rgba(255,255,255,30); border-radius:8px; padding:3px 7px;
+                selection-background-color:#2563eb; }
+            QSpinBox QLineEdit { border:none; padding:0; background:transparent; }
+            QLineEdit:focus, QSpinBox:focus { border-color:#60a5fa; }
+            QPushButton { background:#23252c; color:#f4f6fa;
+                border:1px solid rgba(255,255,255,20); border-radius:8px; min-height:29px;
+                padding:0 12px; font-size:12px; }
+            QPushButton:hover { background:#2d303a; }
+            QPushButton:focus { border-color:#60a5fa; }
+            QPushButton#applyBackground { background:#2563eb; border-color:#2563eb; color:#ffffff; font-weight:600; }
+            QPushButton#applyBackground:hover { background:#3b82f6; }
         """)
 
 
@@ -222,8 +222,8 @@ class ToolPropsPop(QWidget):
         self.ov = overlay
         self.setAttribute(Qt.WA_StyledBackground, True)   # R134：裸 QWidget 画 QSS 底的前提
         self.setStyleSheet(
-            "ToolPropsPop{background:rgba(22,24,32,246);border:none;border-radius:9px;}"
-            "QFrame{background:rgba(255,255,255,30);border:none;}")
+            "ToolPropsPop{background:rgba(20,22,28,246);border:none;border-radius:9px;}"
+            "QFrame{background:rgba(255,255,255,26);border:none;}")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(8, 5, 8, 5)
         lay.setSpacing(2)
@@ -1324,10 +1324,10 @@ class ShotOverlay(QWidget):
         """R147：工具条 QSS 按键位标签开关分档——开=底 padding 9px 抬图标留标签位；
         关=图标回中、工具条收窄（用户点名「不显示快捷键，工具条应该适当收窄」）。"""
         pad = 9 if getattr(self, "_key_tips_on", True) else 0
-        return ("QWidget{background:rgba(22,24,32,246);border:none;border-radius:10px;}"   # R134：白色描边退役
+        return ("QWidget{background:rgba(20,22,30,242);border:none;border-radius:11px;}"   # R134：白色描边退役
                 f"QPushButton#tbBtn{{background:transparent;border:none;border-radius:7px;padding:0 0 {pad}px 0;}}"
                 "QPushButton#tbBtn:hover{background:rgba(255,255,255,30);}"
-                "QPushButton#tbBtn:checked{background:rgba(59,130,246,120);}"
+                "QPushButton#tbBtn:checked{background:rgba(59,130,246,160);}"
                 "QFrame{background:rgba(255,255,255,30);border:none;}")
 
     def _apply_key_tips(self):
@@ -2769,7 +2769,7 @@ class ShotOverlay(QWidget):
         _bc = tbtn("close", "退出截图 (Esc)", self.close_cancel, color="#f4645f")
         self._key_tips["act:close"] = self._key_tip_for(_bc, "Esc")          # R152 叉号贴 Esc（R144 不贴判例被用户点名推翻）
         _bo = tbtn("confirm", "完成并复制（回车/双击选区）", self.do_copy, color="#2ecc71")
-        self._key_tips["act:confirm"] = self._key_tip_for(_bo, "↩")          # R152 对号贴 ↩（mac return 符号，单字符最精致）
+        self._key_tips["act:confirm"] = self._key_tip_for(_bo, "Enter")      # R317：替换缺字 ↩ 为清晰 Enter精致）
         # R152：三签同入 _key_tips——_apply_key_tips 统一遍历，关「显示键位标签」时随之自动不显示
 
         tb.adjustSize()

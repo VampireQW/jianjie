@@ -83,11 +83,13 @@ else:
     # 手机照片直接由 Qt 解码，保留 JPEG 插件；PNG 已由 QtGui 内置。
     _kill = tuple(item for item in _kill if item != "qjpeg")
 
+_ui_datas = [("assets/ui", "assets/ui")] if os.path.isdir(os.path.join(SPECPATH, "assets", "ui")) else []
+
 a = Analysis(
     ['main.pyw'],
     pathex=[],
     binaries=_native_binaries,
-    datas=_airplay_datas + _iphone_control_datas,
+    datas=_airplay_datas + _iphone_control_datas + _ui_datas,
     hiddenimports=_hidden,
     hookspath=[],
     hooksconfig={},

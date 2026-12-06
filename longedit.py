@@ -1164,10 +1164,10 @@ class LongEditor(QWidget):
         for button in (self.b_annotate, self.b_beauty):
             button.setCheckable(True)
             button.setCursor(Qt.PointingHandCursor)
-            button.setStyleSheet('QPushButton{background:transparent;border:1px solid transparent;border-radius:7px;padding:7px 16px;color:#a8b4c8;}'
-                                'QPushButton:hover{background:#242c3b;color:#f1f5fb;}'
-                                'QPushButton:checked{background:#233859;border-color:#42638c;color:#bfdbfe;}'
-                                'QPushButton:focus{border-color:#60a5fa;}')
+            button.setStyleSheet("QPushButton{background:transparent;border:1px solid transparent;border-radius:8px;padding:7px 16px;color:#9ea6b6;font-family:'Segoe UI','Microsoft YaHei UI';}"
+                                "QPushButton:hover{background:#23252c;color:#f4f6fa;}"
+                                "QPushButton:checked{background:#2563eb;border-color:#2563eb;color:#ffffff;font-weight:600;}"
+                                "QPushButton:focus{border-color:#60a5fa;}")
             modes.addWidget(button)
         self.b_annotate.setChecked(True)
         self.b_annotate.clicked.connect(lambda: self._set_mode(False))
@@ -1247,10 +1247,10 @@ class LongEditor(QWidget):
         self._beauty_scroll.setFrameShape(QFrame.NoFrame)
         self._beauty_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._beauty_scroll.setWidget(self.beauty_panel)
-        self._beauty_scroll.setStyleSheet(f'QScrollArea,QScrollArea>QWidget>QWidget{{background:{C.UI_BG_CARD};border:none;}}'
+        self._beauty_scroll.setStyleSheet('QScrollArea,QScrollArea>QWidget>QWidget{background:#14151a;border:none;}'
                                           'QScrollBar:vertical{background:transparent;width:6px;margin:4px 0;}'
-                                          'QScrollBar::handle:vertical{background:#3c4c63;border-radius:3px;min-height:24px;}'
-                                          'QScrollBar::handle:vertical:hover{background:#526780;}'
+                                          'QScrollBar::handle:vertical{background:rgba(255,255,255,46);border-radius:3px;min-height:24px;}'
+                                          'QScrollBar::handle:vertical:hover{background:rgba(255,255,255,78);}'
                                           'QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}'
                                           'QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}')
         self._beauty_scroll.hide()

@@ -6,8 +6,9 @@ import threading
 from PySide6.QtCore import Qt, QSize, Signal
 from PySide6.QtGui import QGuiApplication, QImage, QPixmap
 from PySide6.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel,
-                               QPushButton, QPlainTextEdit, QFileDialog, QSizePolicy)
+                               QPushButton, QPlainTextEdit, QFileDialog, QScrollArea, QSizePolicy)
 import common as C
+import glass_ui as G
 
 
 class ContentEdit(QPlainTextEdit):
@@ -16,7 +17,7 @@ class ContentEdit(QPlainTextEdit):
         self.owner = owner
         self.setPlaceholderText("粘贴文字，或粘贴 / 拖入图片、文件")
         self.setAccessibleName("发送到接收端的内容")
-        self.setFixedHeight(64)
+        self.setFixedHeight(74)
 
     def insertFromMimeData(self, source):
         if source.hasUrls():
@@ -38,8 +39,10 @@ class ContentEdit(QPlainTextEdit):
 
 class ExchangePane(QFrame):
     saved = Signal(str)
-    def __init__(self, callbacks, parent=None, separate_records=False):
+
+    def __init__(self, callbacks, parent=None, separate_records=False, theme="dark"):
         super().__init__(parent)
+        self._theme = "light" if theme == "light" else "dark"
         self.store, self.send_callback = callbacks["store"], callbacks["send"]
         self.image = self.path = self.preview = None
         self.paths = []
@@ -50,7 +53,7 @@ class ExchangePane(QFrame):
         self.setObjectName("phoneGroup")
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 12, 12, 12)
+        root.setContentsMargins(14, 12, 14, 12)
         root.setSpacing(8)
         self.header = QHBoxLayout()
         title = QLabel("电脑 → 接收端")
@@ -59,7 +62,7 @@ class ExchangePane(QFrame):
         self.header.addStretch()
         root.addLayout(self.header)
         self.edit = ContentEdit(self)
-        self.edit.setStyleSheet(f"QPlainTextEdit{{background:{C.UI_BG_CARD};color:{C.UI_TEXT};border:1px solid {C.UI_TEXT3};border-radius:6px;padding:6px;font-family:'Microsoft YaHei UI';font-size:12px;}} QPlainTextEdit:focus{{border-color:{C.UI_BADGE_FROM};}}")
+        self.apply_theme(self._theme)
         self.edit.textChanged.connect(self.update_controls)
         root.addWidget(self.edit)
         self.image_row = QWidget(self)
@@ -78,6 +81,7 @@ class ExchangePane(QFrame):
         root.addWidget(self.image_row)
         self.image_row.hide()
         buttons = QHBoxLayout()
+        buttons.setSpacing(8)
         self.choose = QPushButton("选择图片 / 文件")
         self.choose.clicked.connect(self.choose_image)
         self.paste = QPushButton("粘贴内容")
@@ -99,20 +103,21 @@ class ExchangePane(QFrame):
         self.feedback.setWordWrap(True)
         root.addWidget(self.feedback)
         self.record_panel = QFrame(parent if separate_records else self)
-        self.record_panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        self.record_panel.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Expanding if separate_records else QSizePolicy.Maximum)
         record_root = QVBoxLayout(self.record_panel)
         record_root.setSpacing(8)
-        record_root.setContentsMargins(*((12, 12, 12, 12) if separate_records else (0, 0, 0, 0)))
+        record_root.setContentsMargins(*((14, 12, 14, 12) if separate_records else (0, 0, 0, 0)))
         if separate_records:
             self.record_panel.setObjectName("phoneGroup")
         else:
             root.addWidget(self.record_panel)
         record_header = QHBoxLayout()
         label = QLabel("最近互传")
-        label.setObjectName("phoneStepTitle")
+        label.setObjectName("phoneSection" if separate_records else "phoneStepTitle")
         record_header.addWidget(label)
         record_header.addStretch()
-        ttl = QLabel("最近 9 条 · 30 分钟后自动清除")
+        ttl = QLabel("最近 9 条 · 30 分钟后清除")
         ttl.setObjectName("phoneHint")
         record_header.addWidget(ttl)
         self.clear_records = QPushButton("清空记录")
@@ -123,11 +128,38 @@ class ExchangePane(QFrame):
         self.clear_records.clicked.connect(self.clear_history)
         record_header.addWidget(self.clear_records)
         record_root.addLayout(record_header)
-        self.records = QVBoxLayout()
-        self.records.setSpacing(6)
-        record_root.addLayout(self.records)
+        if separate_records:
+            rec_scroll = QScrollArea(self.record_panel)
+            rec_scroll.setObjectName("phoneScroll")
+            rec_scroll.setFrameShape(QFrame.NoFrame)
+            rec_scroll.setWidgetResizable(True)
+            rec_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            rec_host = QWidget()
+            rec_host.setObjectName("phonePage")
+            self.records = QVBoxLayout(rec_host)
+            self.records.setContentsMargins(0, 2, 4, 2)
+            self.records.setSpacing(6)
+            self.records.addStretch(1)
+            rec_scroll.setWidget(rec_host)
+            record_root.addWidget(rec_scroll, 1)
+            self._rec_separate = True
+        else:
+            self.records = QVBoxLayout()
+            self.records.setSpacing(6)
+            record_root.addLayout(self.records)
+            self._rec_separate = False
         self.refresh()
         self.update_controls()
+
+    def apply_theme(self, theme="dark"):
+        self._theme = "light" if theme == "light" else "dark"
+        t = G.tokens(self._theme)
+        self.edit.setStyleSheet(
+            f"QPlainTextEdit{{background:{t['input_bg_css']};color:{t['tx']};"
+            f"border:1px solid {t['input_border_css']};border-radius:8px;padding:7px 9px;"
+            f"font-family:'Segoe UI','Microsoft YaHei UI';font-size:12px;}}"
+            f"QPlainTextEdit:focus{{border-color:{t['accent']};}}"
+        )
 
     def update_controls(self):
         self.submit.setEnabled(not self.file_sending and bool(self.edit.toPlainText().strip() or self.image is not None or self.path))
@@ -260,6 +292,7 @@ class ExchangePane(QFrame):
             self.feedback.setText("记录已过期，请重新发送")
             return
         stream, _, _ = opened
+
         def save():
             try:
                 with stream, open(target, "wb") as dest:
@@ -285,35 +318,50 @@ class ExchangePane(QFrame):
         records = self.store.local_records()
         self.clear_records.setEnabled(bool(records))
         if not records:
-            empty = QLabel("还没有互传记录")
+            empty = QLabel("还没有互传记录，发送或接收后将显示在这里")
             empty.setObjectName("phoneHint")
+            empty.setAlignment(Qt.AlignCenter)
+            empty.setMinimumHeight(80)
             self.records.addWidget(empty)
         for record in records:
-            row = QWidget()
+            row = QFrame()
+            row.setObjectName("exchangeRow")
             layout = QHBoxLayout(row)
-            layout.setContentsMargins(0, 2, 0, 2)
+            layout.setContentsMargins(10, 7, 10, 7)
             layout.setSpacing(8)
             if record["kind"] == "image" and record.get("_preview"):
                 thumbnail = QLabel()
-                thumbnail.setFixedSize(40, 32)
-                thumbnail.setPixmap(QPixmap(record["_preview"]).scaled(40, 32, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                thumbnail.setFixedSize(38, 30)
+                thumbnail.setPixmap(QPixmap(record["_preview"]).scaled(38, 30, Qt.KeepAspectRatio, Qt.SmoothTransformation))
                 layout.addWidget(thumbnail)
-            sender = "接收端 → 电脑" if record["sender"] == "phone" else "电脑 → 接收端"
+            is_in = (record["sender"] == "phone")
+            tag = QLabel("收到" if is_in else "发出")
+            tag.setObjectName("exchangeTagIn" if is_in else "exchangeTagOut")
+            tag.setAlignment(Qt.AlignCenter)
+            tag.setFixedSize(36, 20)
+            layout.addWidget(tag, 0, Qt.AlignVCenter)
             summary = (record["text"].replace("\n", " ")[:200] if record["kind"] == "text"
                        else (f"文件 · {record['name']}" if record["kind"] == "file" else f"图片 · {record['width']} × {record['height']}"))
+            col = QVBoxLayout()
+            col.setContentsMargins(0, 0, 0, 0)
+            col.setSpacing(2)
             text = QLabel()
             text.setTextFormat(Qt.PlainText)
-            text.setText(text.fontMetrics().elidedText(summary, Qt.ElideRight, 285))
+            text.setText(text.fontMetrics().elidedText(summary, Qt.ElideRight, 240))
             text.setToolTip(summary[:500])
             text.setMinimumWidth(0)
-            layout.addWidget(text, 1)
-            meta = QLabel(f"{sender} · {time.strftime('%H:%M', time.localtime(record['created']))}\n{record['status'].replace('手机', '接收端')}")
+            col.addWidget(text)
+            meta = QLabel(f"{time.strftime('%H:%M', time.localtime(record['created']))} · {record['status'].replace('手机', '接收端')}")
             meta.setObjectName("phoneHint")
-            meta.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            layout.addWidget(meta)
+            col.addWidget(meta)
+            layout.addLayout(col, 1)
             if record["kind"] == "file":
                 save = QPushButton("保存")
                 save.setAutoDefault(False)
+                save.setCursor(Qt.PointingHandCursor)
+                save.setFixedHeight(26)
                 save.clicked.connect(lambda checked=False, r=record: self.save_file(r))
                 layout.addWidget(save)
             self.records.addWidget(row)
+        if getattr(self, "_rec_separate", False):
+            self.records.addStretch(1)

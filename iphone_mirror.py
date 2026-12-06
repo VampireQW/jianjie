@@ -15,10 +15,11 @@ from urllib.parse import urlsplit
 import zipfile
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QMenu, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 import common as C
+import glass_ui as G
 from widgets import CardDialog, _WinHttpConnection
 from polished_controls import CrispLineEdit, SurfaceButton, SurfaceCheckBox, crisp_window_shadow
 from runtime_diagnostics import component_failure, record_failure
@@ -703,9 +704,19 @@ class _AudioOutputButton(SurfaceButton):
 class MirrorDialog(CardDialog):
     audioDevicesReady = Signal(object, str)
 
-    def __init__(self, session, settings, parent=None):
-        super().__init__("投", "iPhone 投屏", "AirPlay · 同一局域网", on_top=False, parent=parent)
+    def __init__(self, session, settings, parent=None, theme=None):
+        resolved_theme = theme or (settings.get("theme", "light") if isinstance(settings, dict) else "light")
+        super().__init__("投", "iPhone 投屏", "AirPlay · 同一局域网", on_top=False, parent=parent, theme=resolved_theme)
         crisp_window_shadow(self, self.body)
+        self._crisp_shadow.set_theme(self._theme)
+        self._guide_indices = []
+        self._guide_labels = []
+        self._guide_hints = []
+        self._cards = []
+        self._inner_seps = []
+        self._section_titles = []
+        self._scroll_area = None
+        self._ctrl_state = "idle"
         self.session = session
         self.settings = settings
         self._closing_window = False
@@ -725,65 +736,113 @@ class MirrorDialog(CardDialog):
         self._preferences_timer.setSingleShot(True)
         self._preferences_timer.setInterval(350)
         self._preferences_timer.timeout.connect(self.apply_preferences)
-        self.setFixedWidth(560)
+        screen = self.screen() or QApplication.primaryScreen()
+        avail_w = screen.availableGeometry().width() if screen else 1280
+        self._wide_mode = avail_w >= 760
+        self.setFixedWidth(min(784, max(320, avail_w - 24)) if self._wide_mode else min(560, max(320, avail_w - 24)))
         self.setAttribute(Qt.WA_DeleteOnClose, True)
-        self.content_lay.setSpacing(16)
-        hero = QFrame()
-        hero.setObjectName("mirrorHero")
-        hero.setStyleSheet("QFrame#mirrorHero{background:transparent;border:none;}")
-        hero_lay = QVBoxLayout(hero)
-        hero_lay.setContentsMargins(0, 12, 0, 8)
-        hero_lay.setSpacing(12)
-        heading = QHBoxLayout()
-        name_label = QLabel("投屏名称")
-        name_label.setStyleSheet("font-size:12px;color:#a9bbd2;")
-        heading.addWidget(name_label)
-        heading.addStretch()
+        self.content_lay.setSpacing(10)
+
+        def make_card(pad=(15, 13, 15, 13), spacing=10):
+            card = QFrame()
+            card.setObjectName("mirrorCard")
+            lay = QVBoxLayout(card)
+            lay.setContentsMargins(*pad)
+            lay.setSpacing(spacing)
+            self._cards.append(card)
+            return card, lay
+
+        def make_sep():
+            sep = QFrame()
+            sep.setFixedHeight(1)
+            self._inner_seps.append(sep)
+            return sep
+
+        # ---- 左栏卡片 1：连接与配对主卡 ----
+        hero_card, hero_lay = make_card((16, 14, 16, 14), 10)
+        hero_head = QHBoxLayout()
+        hero_title = QLabel("连接与配对")
+        self._section_titles.append(hero_title)
+        hero_head.addWidget(hero_title)
+        hero_head.addStretch()
         self.status = QLabel()
-        heading.addWidget(self.status)
-        hero_lay.addLayout(heading)
+        hero_head.addWidget(self.status)
+        hero_lay.addLayout(hero_head)
+
         identity = QHBoxLayout()
-        identity.setSpacing(18)
-        self.name = CrispLineEdit(str(settings.get("mirror_name", "简截投屏")), pixels=21, padding="8px 12px")
+        identity.setSpacing(12)
+        name_col = QVBoxLayout()
+        name_col.setSpacing(5)
+        name_label = QLabel("在 iPhone 屏幕镜像中显示的名称")
+        self._name_label = name_label
+        name_col.addWidget(name_label)
+        self.name = CrispLineEdit(str(settings.get("mirror_name", "简截投屏")), pixels=18, padding="7px 12px")
         self.name.setMaxLength(20)
         self.name.setAccessibleName("在 iPhone 上显示的投屏名称")
-        self.name.setMinimumHeight(52)
+        self.name.setFixedHeight(44)
         name_font = self.name.font()
         name_font.setBold(True)
         self.name.setFont(name_font)
-        identity.addWidget(self.name, 1)
-        code_lay = QVBoxLayout()
-        code_lay.setSpacing(0)
+        name_col.addWidget(self.name)
+        identity.addLayout(name_col, 1)
+
+        self._pin_box = QFrame()
+        self._pin_box.setObjectName("mirrorPinBox")
+        self._pin_box.setFixedWidth(134)
+        code_lay = QVBoxLayout(self._pin_box)
+        code_lay.setContentsMargins(8, 6, 8, 6)
+        code_lay.setSpacing(2)
         code_label = QLabel("连接配对码")
         code_label.setAlignment(Qt.AlignCenter)
-        code_label.setStyleSheet("color:#a9bbd2;font-size:11px;")
-        code_label.ensurePolished()
-        code_label.setFixedHeight(code_label.fontMetrics().height())
+        self._code_label = code_label
         code_lay.addWidget(code_label)
         self.pin = QLabel("— — — —")
-        self.pin.setFixedWidth(124)
         self.pin.setAlignment(Qt.AlignCenter)
         self.pin.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.pin.setAccessibleName("连接配对码")
-        self.pin.setStyleSheet("font-family:'Consolas';font-size:32px;font-weight:600;"
-                              "color:#bfdbfe;")
-        self.pin.ensurePolished()
-        self.pin.setFixedHeight(self.pin.fontMetrics().height())
         code_lay.addWidget(self.pin)
-        identity.addLayout(code_lay)
+        identity.addWidget(self._pin_box)
         hero_lay.addLayout(identity)
+
         self.detail = QLabel()
         self.detail.setTextFormat(Qt.PlainText)
         self.detail.setWordWrap(True)
-        self.detail.setMinimumHeight(34)
-        self.detail.setStyleSheet("color:#a9bbd2;font-size:12px;")
         detail_row = QHBoxLayout()
+        detail_row.setSpacing(8)
         detail_row.addWidget(self.detail, 1)
         self.security_button = SurfaceButton("Windows 安全中心", variant="link")
         self.security_button.clicked.connect(lambda: os.startfile("windowsdefender:"))
         self.security_button.hide()
         detail_row.addWidget(self.security_button)
         hero_lay.addLayout(detail_row)
+
+        self.bar = QProgressBar()
+        self.bar.setFixedHeight(5)
+        self.bar.setTextVisible(False)
+        self.bar.setValue(0)
+        self.bar.hide()
+        hero_lay.addWidget(self.bar)
+
+        hero_lay.addWidget(make_sep())
+        action_row = QHBoxLayout()
+        action_row.setSpacing(10)
+        self.network = QLabel()
+        self.network.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        action_row.addWidget(self.network, 1)
+        self.stop_button = SurfaceButton("关闭投屏", variant="primary", pixels=13)
+        self.stop_button.setObjectName("primary")
+        self.stop_button.setFixedHeight(36)
+        self.stop_button.setMinimumWidth(112)
+        self.stop_button.clicked.connect(self.close_projection)
+        action_row.addWidget(self.stop_button)
+        hero_lay.addLayout(action_row)
+
+        # ---- 左栏卡片 2：音画与蓝牙控制 ----
+        prefs_card, prefs_lay = make_card((16, 13, 16, 14), 10)
+        prefs_title = QLabel("音画与控制")
+        self._section_titles.append(prefs_title)
+        prefs_lay.addWidget(prefs_title)
+
         self.audio = SurfaceCheckBox("播放手机声音")
         self.audio.setChecked(settings.get("mirror_audio", True))
         self.low_latency = SurfaceCheckBox("优先低延迟")
@@ -791,168 +850,168 @@ class MirrorDialog(CardDialog):
         self.low_latency.setToolTip("画面尽快显示，可能增加 CPU 占用；关闭后优先保持声画同步。")
         for checkbox in (self.audio, self.low_latency):
             checkbox.setCursor(Qt.PointingHandCursor)
-            checkbox.setStyleSheet("QCheckBox{color:#e5edf9;font-size:12px;spacing:7px;}"
-                                  "QCheckBox:disabled{color:#7e8da3;}")
+            checkbox.setStyleSheet("QCheckBox{font-size:12px;spacing:7px;background:transparent;}")
         self._quality = settings.get("mirror_quality", "1080p")
         if self._quality not in ("720p", "1080p"):
             self._quality = "1080p"
         self._fps = settings.get("mirror_fps", 60)
         if self._fps not in (30, 60):
             self._fps = 60
-        preferences = QHBoxLayout()
-        preferences.setSpacing(14)
-        preferences.addWidget(self.audio)
-        preferences.addWidget(self.low_latency)
-        preferences.addStretch()
-        profile = QHBoxLayout()
-        profile.setSpacing(6)
+
+        video_row = QHBoxLayout()
+        video_row.setSpacing(8)
+        video_row.addWidget(self.low_latency)
+        video_row.addStretch()
         quality_label = QLabel("画质")
-        quality_label.setStyleSheet("font-size:11px;color:#a9bbd2;")
-        profile.addWidget(quality_label)
+        self._quality_label = quality_label
+        video_row.addWidget(quality_label)
         self.quality_button = SurfaceButton(self._quality, dropdown=True)
+        self.quality_button.setFixedHeight(30)
         self.quality_button.setAccessibleName("画质")
         self.quality_button.clicked.connect(lambda: self.choose_profile("quality"))
-        profile.addWidget(self.quality_button)
-        profile.addSpacing(12)
-        fps_label = QLabel("最高帧率")
-        fps_label.setStyleSheet("font-size:11px;color:#a9bbd2;")
-        profile.addWidget(fps_label)
+        video_row.addWidget(self.quality_button)
+        video_row.addSpacing(6)
+        fps_label = QLabel("帧率")
+        self._fps_label = fps_label
+        video_row.addWidget(fps_label)
         self.fps_button = SurfaceButton(f"{self._fps} 帧", dropdown=True)
+        self.fps_button.setFixedHeight(30)
         self.fps_button.setAccessibleName("最高帧率")
         self.fps_button.clicked.connect(lambda: self.choose_profile("fps"))
-        profile.addWidget(self.fps_button)
-        preferences.addLayout(profile)
-        hero_lay.addLayout(preferences)
+        video_row.addWidget(self.fps_button)
+        prefs_lay.addLayout(video_row)
+
         output_row = QHBoxLayout()
-        output_row.setSpacing(12)
-        output_label = QLabel("声音输出")
-        output_label.setStyleSheet("font-size:11px;color:#a9bbd2;")
+        output_row.setSpacing(10)
+        output_row.addWidget(self.audio)
+        output_label = QLabel("输出")
+        self._output_label = output_label
         output_row.addWidget(output_label)
         self.audio_output = _AudioOutputButton()
+        self.audio_output.setFixedHeight(30)
         self.audio_output.setObjectName("mirrorAudioOutput")
         self.audio_output.setAccessibleName("电脑声音输出设备")
         self.audio_output.clicked.connect(self.choose_audio_output)
         output_row.addWidget(self.audio_output, 1)
-        hero_lay.addLayout(output_row)
+        prefs_lay.addLayout(output_row)
+
+        prefs_lay.addWidget(make_sep())
         control_row = QHBoxLayout()
         self.control_toggle = SurfaceCheckBox("电脑控制")
         self.control_toggle.setCursor(Qt.PointingHandCursor)
-        self.control_toggle.setStyleSheet("QCheckBox{color:#e5edf9;font-size:12px;spacing:7px;}"
-                                         "QCheckBox:disabled{color:#7e8da3;}")
+        self.control_toggle.setStyleSheet("QCheckBox{font-size:12px;spacing:7px;background:transparent;}")
         self.control_toggle.setToolTip("通过蓝牙使用鼠标和键盘操作 iPhone；中文输入请在手机上切换至拼音键盘。")
         self.control_toggle.toggled.connect(session.enable_control)
         self.control_toggle.toggled.connect(lambda checked: self.show_guide(1) if checked else None)
         control_row.addWidget(self.control_toggle)
         control_row.addStretch()
         self.control_status = QLabel("未开启")
-        self.control_status.setStyleSheet("font-size:11px;color:#7e8da3;")
         control_row.addWidget(self.control_status)
-        hero_lay.addLayout(control_row)
-        self.control_note = QLabel("开启后，通过 iPhone 的辅助触控连接电脑。连接方法见下方指南。")
+        prefs_lay.addLayout(control_row)
+        self.control_note = QLabel("开启后，通过 iPhone 辅助触控连接电脑，详细步骤见右侧指南。")
         self.control_note.setTextFormat(Qt.PlainText)
         self.control_note.setWordWrap(True)
         self.control_note.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.control_note.setStyleSheet("font-size:11px;color:#91a2bc;")
-        self.control_note.ensurePolished()
-        self.control_note.setFixedHeight(self.control_note.fontMetrics().lineSpacing() * 2 + 4)
-        hero_lay.addWidget(self.control_note)
-        self.bar = QProgressBar()
-        self.bar.setFixedHeight(6)
-        bar_policy = self.bar.sizePolicy()
-        bar_policy.setRetainSizeWhenHidden(True)
-        self.bar.setSizePolicy(bar_policy)
-        self.bar.setTextVisible(False)
-        self.bar.setValue(0)
-        self.bar.hide()
-        self.bar.setStyleSheet("QProgressBar{background:#252f42;border:none;border-radius:3px;}"
-                              "QProgressBar::chunk{background:#60a5fa;border-radius:3px;}")
-        self.stop_button = SurfaceButton("关闭投屏", variant="primary", pixels=16)
-        self.stop_button.setObjectName("primary")
-        self.stop_button.setMinimumHeight(52)
-        self.stop_button.clicked.connect(self.close_projection)
-        hero_lay.addWidget(self.stop_button)
-        self.content_lay.addWidget(hero)
-        main_separator = QFrame()
-        main_separator.setFixedHeight(1)
-        main_separator.setStyleSheet("background:#343b48;border:none;")
-        self.content_lay.addWidget(main_separator)
-        guide_tabs = QHBoxLayout()
-        guide_tabs.setSpacing(8)
+        prefs_lay.addWidget(self.control_note)
+        prefs_lay.addStretch(1)
+
+        # ---- 右栏卡片 3：使用指南 ----
+        guide_card, guide_lay = make_card((14, 13, 14, 13), 10)
+        self._guide_tab_bar = QWidget()
+        self._guide_tab_bar.setObjectName("mirrorGuideTabs")
+        self._guide_tab_bar.setAttribute(Qt.WA_StyledBackground, True)
+        guide_tabs = QHBoxLayout(self._guide_tab_bar)
+        guide_tabs.setContentsMargins(3, 3, 3, 3)
+        guide_tabs.setSpacing(3)
         self.guide_group = QButtonGroup(self)
         self.guide_group.setExclusive(True)
         for index, caption in enumerate(("连接投屏", "连接电脑控制", "键盘输入")):
-            button = SurfaceButton(caption, variant="tab", pixels=12)
+            button = QPushButton(caption, self._guide_tab_bar)
+            button.setObjectName("mirrorGuideTab")
+            button.setAutoDefault(False)
             button.setCheckable(True)
+            button.setCursor(Qt.PointingHandCursor)
+            button.setFixedHeight(28)
             self.guide_group.addButton(button, index)
-            guide_tabs.addWidget(button)
-        guide_tabs.addStretch()
-        self.content_lay.addLayout(guide_tabs)
+            guide_tabs.addWidget(button, 1)
+        guide_lay.addWidget(self._guide_tab_bar)
+
         self.guide_stack = QStackedWidget()
         self.guide_stack.setStyleSheet("QStackedWidget{background:transparent;border:none;}")
         screen_guide = self._guide_page((
             "手机与电脑连接同一 Wi-Fi 或局域网。",
-            "打开 iPhone 控制中心 → 屏幕镜像，选择上方投屏名称。",
+            "打开 iPhone 控制中心 → 屏幕镜像，选择左侧投屏名称。",
             "按提示输入配对码。结束后，再次连接需从手机发起。"))
         self.guide_stack.addWidget(screen_guide)
         device_name = os.environ.get("COMPUTERNAME", "这台电脑")
         control_guide = self._guide_page((
-            "开启上方“电脑控制”，打开电脑与 iPhone 的蓝牙。",
+            "开启“电脑控制”，并打开电脑与 iPhone 的蓝牙。",
             "iPhone：设置 → 辅助功能 → 触控 → 辅助触控，开启辅助触控。",
-            f"进入辅助触控的“设备 → 蓝牙设备”，选择电脑“{device_name}”并确认配对。手机出现圆形指针后即可使用。"),
-            "完成普通蓝牙配对后，仍需从辅助触控的设备列表连接电脑。")
-        shortcut = QLabel("点击电脑上的投屏画面 → F8 / Ctrl+Alt+M 进入控制　·　Esc 返回电脑")
+            f"进入“设备 → 蓝牙设备”，选择电脑“{device_name}”确认配对，出现圆形指针即可使用。"),
+            "普通蓝牙配对后，仍需从辅助触控的设备列表连接电脑。")
+        shortcut = QLabel("点击投屏画面 → F8 / Ctrl+Alt+M 进入控制　·　Esc 返回电脑")
+        shortcut.setObjectName("mirrorShortcutPill")
         shortcut.setWordWrap(True)
-        shortcut.setStyleSheet("color:#a9c8f2;font-size:11px;padding-top:4px;")
-        control_guide.layout().addWidget(shortcut)
+        self._shortcut_lbl = shortcut
+        control_guide.layout().insertWidget(control_guide.layout().count() - 1, shortcut)
         self.guide_stack.addWidget(control_guide)
         keyboard_guide = self._guide_page((
             "点击投屏画面，按 F8 / Ctrl+Alt+M 进入控制，再点一下手机中的输入框。",
-            "按 Ctrl+空格切换手机输入法，选择中文拼音后，用电脑键盘输入拼音，按空格选取候选字。",
-            "支持字母、数字、退格、回车和方向键。按 Esc 返回电脑，电脑输入法会恢复。"),
-            "中文由 iPhone 的输入法处理。未添加中文时，请在 iPhone 的“设置 → 通用 → 键盘 → 键盘”中添加简体中文拼音；电脑输入法的候选字不会同步到手机。")
+            "按 Ctrl+空格切换手机输入法，选中文拼音后输入，按空格选候选字。",
+            "支持字母、数字、退格、回车和方向键。按 Esc 返回电脑并恢复电脑输入法。"),
+            "中文由 iPhone 输入法处理，可在“设置 → 通用 → 键盘”中添加简体中文拼音；电脑输入法候选字不会同步到手机。")
         self.guide_stack.addWidget(keyboard_guide)
         self.guide_group.idClicked.connect(self.show_guide)
         self.show_guide(0)
-        self.content_lay.addWidget(self.guide_stack)
-        self.network = QLabel()
-        self.network.setStyleSheet(f"color:{C.UI_TEXT2};font-size:11px;")
-        self.network.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        network_policy = self.network.sizePolicy()
-        network_policy.setRetainSizeWhenHidden(True)
-        self.network.setSizePolicy(network_policy)
-        self.content_lay.addWidget(self.network)
-        line = QFrame()
-        line.setFixedHeight(1)
-        line.setStyleSheet("background:transparent;border:none;"
-                          "border-top:1px dashed rgba(156,163,175,38);")
-        self.content_lay.addWidget(line)
-        components = QVBoxLayout()
-        components.setSpacing(8)
+        guide_lay.addWidget(self.guide_stack, 1)
+
+        # ---- 右栏卡片 4：组件与排障 ----
+        comp_card, components = make_card((14, 11, 14, 11), 6)
         component_heading = QHBoxLayout()
         component_title = QLabel("首次使用与组件")
-        component_title.setStyleSheet("font-size:12px;font-weight:600;color:#d5dce8;")
+        self._comp_title = component_title
         component_heading.addWidget(component_title)
         component_heading.addStretch()
         self.import_button = SurfaceButton("导入本地组件包", variant="link")
+        self.import_button.setFixedHeight(26)
         self.import_button.setToolTip("导入已下载的 ZIP 组件包并开启接收。")
         self.import_button.clicked.connect(self.import_package)
         component_heading.addWidget(self.import_button)
         components.addLayout(component_heading)
-        note = QLabel("打开窗口会自动准备接收。首次下载约 114 MB 组件，此后本地复用。")
+        note = QLabel("打开窗口自动准备接收；首次下载约 114 MB，此后本地复用。")
         note.setWordWrap(True)
-        note.setStyleSheet(f"color:{C.UI_TEXT3};font-size:11px;")
+        self._comp_note = note
         components.addWidget(note)
-        components.addWidget(self.bar)
-        links = QLabel("<a href='network' style='color:#9ca3af'>允许局域网连接</a>"
-                       "　·　<a href='download' style='color:#9ca3af'>组件下载</a>"
-                       "　·　<a href='folder' style='color:#9ca3af'>组件位置</a>")
+        links = QLabel()
         links.linkActivated.connect(self.open_link)
-        links.setStyleSheet("font-size:11px;padding-top:2px;")
+        links.setStyleSheet("font-size:11px;padding-top:2px;background:transparent;")
+        self._links_lbl = links
         components.addWidget(links)
         closing_note = QLabel("关闭此窗口会结束投屏并关闭接收。")
-        closing_note.setStyleSheet(f"color:{C.UI_TEXT3};font-size:11px;")
+        self._closing_note = closing_note
         components.addWidget(closing_note)
-        self.content_lay.addLayout(components)
+
+        # 组合左右分舱（窄屏自动堆叠单栏）
+        if self._wide_mode:
+            grid = QHBoxLayout()
+            grid.setSpacing(12)
+            left_col = QVBoxLayout()
+            left_col.setSpacing(12)
+            left_col.addWidget(hero_card)
+            left_col.addWidget(prefs_card, 1)
+            right_col = QVBoxLayout()
+            right_col.setSpacing(12)
+            right_col.addWidget(guide_card, 1)
+            right_col.addWidget(comp_card)
+            grid.addLayout(left_col, 56)
+            grid.addLayout(right_col, 44)
+            self.content_lay.addLayout(grid)
+        else:
+            self.content_lay.addWidget(hero_card)
+            self.content_lay.addWidget(prefs_card)
+            self.content_lay.addWidget(guide_card)
+            self.content_lay.addWidget(comp_card)
+
         for button in (self.import_button, self.quality_button, self.fps_button):
             button.setCursor(Qt.PointingHandCursor)
         self.name.editingFinished.connect(self.preferences_changed)
@@ -963,6 +1022,7 @@ class MirrorDialog(CardDialog):
         session.changed.connect(self.refresh)
         session.controlChanged.connect(self.refresh_control)
         session.progress.connect(self.update_progress)
+        self.apply_theme(self._theme)
         self.refresh(session.state, session.detail)
         self._fit_to_screen()
         QTimer.singleShot(0, self.load_audio_outputs)
@@ -970,27 +1030,28 @@ class MirrorDialog(CardDialog):
     def _guide_page(self, instructions, note=""):
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 2, 0, 0)
-        layout.setSpacing(9)
+        layout.setContentsMargins(2, 2, 2, 0)
+        layout.setSpacing(10)
         for number, text in enumerate(instructions, 1):
             row = QHBoxLayout()
-            row.setSpacing(10)
+            row.setSpacing(9)
             index = QLabel(str(number))
-            index.setFixedWidth(16)
-            index.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
-            index.setStyleSheet("color:#7eb5ff;font-size:12px;font-weight:600;")
+            index.setFixedSize(20, 20)
+            index.setAlignment(Qt.AlignCenter)
+            self._guide_indices.append(index)
             label = QLabel(text)
             label.setTextFormat(Qt.PlainText)
             label.setWordWrap(True)
-            label.setStyleSheet("color:#a7b4c8;font-size:11.5px;")
-            row.addWidget(index)
+            self._guide_labels.append(label)
+            row.addWidget(index, 0, Qt.AlignTop)
             row.addWidget(label, 1)
             layout.addLayout(row)
         if note:
             hint = QLabel(note)
             hint.setWordWrap(True)
-            hint.setStyleSheet("color:#7f8ea5;font-size:11px;")
+            self._guide_hints.append(hint)
             layout.addWidget(hint)
+        layout.addStretch(1)
         return page
 
     def show_guide(self, index):
@@ -1002,9 +1063,10 @@ class MirrorDialog(CardDialog):
         if screen is None:
             return
         area = screen.availableGeometry()
-        self.setFixedWidth(min(560, max(320, area.width() - 24)))
-        guide_width = max(240, self.width() - 48)
-        self.guide_stack.setFixedHeight(max(
+        target_w = min(784, max(320, area.width() - 24)) if self._wide_mode else min(560, max(320, area.width() - 24))
+        self.setFixedWidth(target_w)
+        guide_width = max(220, int(target_w * 0.42) - 48) if self._wide_mode else max(240, target_w - 64)
+        self.guide_stack.setMinimumHeight(max(
             self.guide_stack.widget(index).layout().heightForWidth(guide_width)
             for index in range(self.guide_stack.count())))
         maximum = max(260, area.height() - 24)
@@ -1029,21 +1091,163 @@ class MirrorDialog(CardDialog):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setWidget(page)
-        scroll.setStyleSheet("QScrollArea,QScrollArea>QWidget>QWidget{background:transparent;border:none;}"
-                            "QScrollBar:vertical{background:transparent;width:5px;}"
-                            "QScrollBar::handle:vertical{background:#394458;border-radius:2px;min-height:28px;}"
-                            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
-                            "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:none;}")
+        self._scroll_area = scroll
+        self._style_scroll_area()
         self.content_lay.addWidget(scroll)
         self.setFixedHeight(maximum)
 
+    def _menu_qss(self):
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        bg = "#1c1e24" if is_dark else "#ffffff"
+        bd = "rgba(255,255,255,20)" if is_dark else "rgba(15,23,42,20)"
+        hv = "rgba(59,130,246,40)" if is_dark else "rgba(37,99,235,20)"
+        return (
+            f"QMenu{{background:{bg};color:{t['tx']};border:1px solid {bd};border-radius:8px;padding:4px;"
+            f"font-family:'Segoe UI','Microsoft YaHei UI';font-size:12px;}}"
+            f"QMenu::item{{padding:6px 14px;border-radius:6px;}}"
+            f"QMenu::item:selected{{background:{hv};color:{t['tx']};}}"
+            f"QMenu::item:disabled{{color:{t['tx3']};}}"
+            f"QMenu::separator{{height:1px;background:{t['div_css']};margin:4px 8px;}}"
+        )
+
+    def _style_scroll_area(self):
+        if self._scroll_area is None:
+            return
+        t = G.tokens(self._theme)
+        self._scroll_area.setStyleSheet(
+            "QScrollArea,QScrollArea>QWidget>QWidget{background:transparent;border:none;}"
+            "QScrollBar:vertical{background:transparent;width:5px;}"
+            f"QScrollBar::handle:vertical{{background:{t['scroll_handle']};border-radius:2px;min-height:28px;}}"
+            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
+            "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:none;}"
+        )
+
+    def _style_status_badge(self, state):
+        is_dark = (self._theme == "dark")
+        connected = state in ("connected", "streaming")
+        if is_dark:
+            fg = "#86efac" if connected else "#93c5fd" if state == "ready" else "#fca5a5" if state == "error" else "#a1a8b8"
+            bg = "rgba(34,197,94,28)" if connected else "rgba(59,130,246,32)" if state == "ready" else "rgba(239,68,68,28)" if state == "error" else "#23252c"
+        else:
+            fg = "#15803d" if connected else "#1d4ed8" if state == "ready" else "#b91c1c" if state == "error" else "#475569"
+            bg = "#dcfce7" if connected else "#dbeafe" if state == "ready" else "#fee2e2" if state == "error" else "#e2e8f0"
+        self.status.setStyleSheet(
+            f"color:{fg};background:{bg};border-radius:8px;font-size:11px;font-weight:600;padding:3px 10px;"
+        )
+
+    def _style_pin(self, show_pin):
+        is_dark = (self._theme == "dark")
+        fg = "#93c5fd" if is_dark else "#1d4ed8"
+        self.pin.setStyleSheet(
+            f"font-family:'Consolas';font-weight:700;color:{fg};background:transparent;"
+            f"font-size:{26 if show_pin and self.session.pin else 20}px;letter-spacing:2px;"
+        )
+
+    def _style_control_status(self, state):
+        is_dark = (self._theme == "dark")
+        if is_dark:
+            fg = "#86efac" if state in ("connected", "capturing") else "#fca5a5" if state == "error" else "#9aa3b2"
+            bg = "rgba(34,197,94,24)" if state in ("connected", "capturing") else "rgba(239,68,68,24)" if state == "error" else "rgba(255,255,255,10)"
+        else:
+            fg = "#15803d" if state in ("connected", "capturing") else "#dc2626" if state == "error" else "#64748b"
+            bg = "#dcfce7" if state in ("connected", "capturing") else "#fee2e2" if state == "error" else "#eef2f8"
+        self.control_status.setStyleSheet(
+            f"font-size:11px;font-weight:600;color:{fg};background:{bg};border-radius:6px;padding:2px 8px;"
+        )
+
+    def apply_theme(self, theme="dark"):
+        super().apply_theme(theme)
+        if not hasattr(self, "name"):
+            return
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        card_bg = "#1c1e24" if is_dark else "#ffffff"
+        card_bd = "rgba(255,255,255,14)" if is_dark else "rgba(58,80,138,24)"
+        card_qss = f"QFrame#mirrorCard{{background:{card_bg};border:1px solid {card_bd};border-radius:12px;}}"
+        for card in self._cards:
+            card.setStyleSheet(card_qss)
+        pin_bg = "rgba(59,130,246,24)" if is_dark else "#eff5ff"
+        pin_bd = "rgba(96,165,250,52)" if is_dark else "rgba(37,99,235,48)"
+        self._pin_box.setStyleSheet(
+            f"QFrame#mirrorPinBox{{background:{pin_bg};border:1px solid {pin_bd};border-radius:10px;}}"
+        )
+        for sep in self._inner_seps:
+            sep.setStyleSheet(f"background:{t['div_css']};border:none;")
+        for st in self._section_titles:
+            st.setStyleSheet(f"font-size:13px;font-weight:700;color:{t['tx']};background:transparent;")
+        if is_dark:
+            self._guide_tab_bar.setStyleSheet(
+                "QWidget#mirrorGuideTabs{background:rgba(255,255,255,10);border:1px solid rgba(255,255,255,16);border-radius:9px;}"
+                "QPushButton#mirrorGuideTab{background:transparent;color:#9aa5b8;border:1px solid transparent;"
+                "border-radius:7px;padding:0 6px;font-size:11.5px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}"
+                "QPushButton#mirrorGuideTab:hover{background:rgba(255,255,255,14);color:#e2e8f0;}"
+                "QPushButton#mirrorGuideTab:checked{background:rgba(59,130,246,56);color:#ffffff;"
+                "border:1px solid rgba(96,165,250,130);font-weight:600;}"
+            )
+        else:
+            self._guide_tab_bar.setStyleSheet(
+                "QWidget#mirrorGuideTabs{background:rgba(226,234,248,210);border:1px solid rgba(58,80,138,24);border-radius:9px;}"
+                "QPushButton#mirrorGuideTab{background:transparent;color:#475569;border:1px solid transparent;"
+                "border-radius:7px;padding:0 6px;font-size:11.5px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}"
+                "QPushButton#mirrorGuideTab:hover{background:rgba(255,255,255,155);color:#0b0f19;}"
+                "QPushButton#mirrorGuideTab:checked{background:#ffffff;color:#1d4ed8;"
+                "border:1px solid rgba(37,99,235,76);font-weight:600;}"
+            )
+        for w in (self.name, self.audio, self.low_latency, self.control_toggle,
+                  self.quality_button, self.fps_button, self.audio_output,
+                  self.security_button, self.import_button, self.stop_button):
+            w.set_theme(self._theme)
+        self._name_label.setStyleSheet(f"font-size:11px;color:{t['tx3']};background:transparent;")
+        self._code_label.setStyleSheet(f"color:{t['tx2']};font-size:10.5px;font-weight:600;background:transparent;")
+        self.detail.setStyleSheet(f"color:{t['tx2']};font-size:12px;background:transparent;")
+        for lbl in (self._quality_label, self._fps_label, self._output_label):
+            lbl.setStyleSheet(f"font-size:11px;color:{t['tx2']};background:transparent;")
+        self.control_note.setStyleSheet(f"font-size:11px;color:{t['tx2']};background:transparent;")
+        bar_bg = "#23252c" if is_dark else "#dbe3f0"
+        self.bar.setStyleSheet(
+            f"QProgressBar{{background:{bar_bg};border:none;border-radius:3px;}}"
+            f"QProgressBar::chunk{{background:{t['btn_primary']};border-radius:3px;}}"
+        )
+        pill_bg = "rgba(59,130,246,24)" if is_dark else "#eff5ff"
+        pill_fg = "#93c5fd" if is_dark else "#1d4ed8"
+        self._shortcut_lbl.setStyleSheet(
+            f"color:{pill_fg};background:{pill_bg};border-radius:7px;padding:6px 9px;font-size:11px;font-weight:600;"
+        )
+        self.network.setStyleSheet(f"color:{t['tx2']};font-size:11.5px;background:transparent;")
+        self._comp_title.setStyleSheet(f"font-size:12px;font-weight:700;color:{t['tx']};background:transparent;")
+        self._comp_note.setStyleSheet(f"color:{t['tx3']};font-size:11px;background:transparent;")
+        self._closing_note.setStyleSheet(f"color:{t['tx3']};font-size:11px;background:transparent;")
+        link_c = "#93c5fd" if is_dark else "#2563eb"
+        self._links_lbl.setText(
+            f"<a href='network' style='color:{link_c};text-decoration:none;'>允许局域网连接</a>"
+            f"　·　<a href='download' style='color:{link_c};text-decoration:none;'>组件下载</a>"
+            f"　·　<a href='folder' style='color:{link_c};text-decoration:none;'>组件位置</a>"
+        )
+        idx_bg = "rgba(59,130,246,34)" if is_dark else "#dbeafe"
+        idx_fg = "#93c5fd" if is_dark else "#1d4ed8"
+        for idx in self._guide_indices:
+            idx.setStyleSheet(
+                f"color:{idx_fg};background:{idx_bg};border-radius:10px;font-size:11px;font-weight:700;"
+            )
+        for lbl in self._guide_labels:
+            lbl.setStyleSheet(f"color:{t['tx']};font-size:12px;background:transparent;")
+        for hint in self._guide_hints:
+            hint.setStyleSheet(f"color:{t['tx3']};font-size:11px;background:transparent;")
+        self._style_status_badge(self.session.state)
+        self._style_pin(self.session.state in ("starting", "ready", "connected", "streaming"))
+        self._style_control_status(self._ctrl_state)
+        self._style_scroll_area()
+        if self._audio_menu is not None:
+            self._audio_menu.setStyleSheet(self._menu_qss())
+
     def refresh_control(self, state, detail):
+        self._ctrl_state = state
         names = {"idle": "未开启", "starting": "正在准备蓝牙", "waiting": "等待辅助触控连接",
                  "connected": "蓝牙已连接", "capturing": "正在操作手机", "stopping": "正在关闭",
                  "error": "控制未就绪", "hint": "等待蓝牙连接"}
         self.control_status.setText(names.get(state, "电脑控制"))
-        color = "#86efac" if state in ("connected", "capturing") else "#fca5a5" if state == "error" else "#91a2bc"
-        self.control_status.setStyleSheet(f"font-size:11px;color:{color};")
+        self._style_control_status(state)
         self.control_note.setText(detail)
         if self.session.control is not None and state in ("waiting", "starting"):
             self.show_guide(1)
@@ -1063,9 +1267,7 @@ class MirrorDialog(CardDialog):
                  "streaming": "正在投屏", "stopping": "正在关闭", "error": "接收未就绪"}
         self.status.setText(names.get(state, "iPhone 投屏"))
         connected = state in ("connected", "streaming")
-        color = "#86efac" if connected else "#93c5fd" if state == "ready" else "#fca5a5" if state == "error" else "#a9bbd2"
-        self.status.setStyleSheet(f"color:{color};background:#213047;border-radius:9px;"
-                                 "font-size:11px;padding:3px 9px;")
+        self._style_status_badge(state)
         self.detail.setText(detail)
         self.security_button.setVisible(state == "error" and self.session.security_blocked)
         address = self.session.discovery.get("address", "")
@@ -1073,8 +1275,7 @@ class MirrorDialog(CardDialog):
         self.network.setVisible(bool(address))
         show_pin = state in ("starting", "ready", "connected", "streaming")
         self.pin.setText(self.session.pin if show_pin and self.session.pin else "— — — —")
-        self.pin.setStyleSheet("font-family:'Consolas';font-weight:600;color:#bfdbfe;"
-                              f"font-size:{32 if show_pin and self.session.pin else 22}px;")
+        self._style_pin(show_pin)
         busy = state in ("preparing", "starting", "connected", "streaming", "stopping")
         self.name.setReadOnly(busy)
         self.audio.setEnabled(not busy)
@@ -1239,7 +1440,7 @@ class MirrorDialog(CardDialog):
         self.load_audio_outputs()
         if self._audio_menu is None:
             self._audio_menu = QMenu(self)
-            self._audio_menu.setStyleSheet(C.UI_MENU_QSS)
+            self._audio_menu.setStyleSheet(self._menu_qss())
             self._audio_menu.triggered.connect(self._audio_action)
         self._fill_audio_menu()
         self._audio_menu.popup(self.audio_output.mapToGlobal(self.audio_output.rect().bottomLeft()))
@@ -1261,7 +1462,7 @@ class MirrorDialog(CardDialog):
     def choose_profile(self, kind):
         button = self.quality_button if kind == "quality" else self.fps_button
         menu = QMenu(self)
-        menu.setStyleSheet(C.UI_MENU_QSS)
+        menu.setStyleSheet(self._menu_qss())
         values = ("720p", "1080p") if kind == "quality" else (30, 60)
         selected = self._quality if kind == "quality" else self._fps
         for value in values:

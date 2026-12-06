@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QFrame, QHBoxLayout, QLabel,
                                QVBoxLayout, QWidget)
 
 import common as C
+import glass_ui as G
 import icons
 
 
@@ -111,6 +112,77 @@ QPushButton:disabled {{ background:{DATE_BUTTON}; color:{DATE_ADJACENT_TEXT}; }}
 """
 
 
+def _date_palette(theme="dark"):
+    if theme == "light":
+        return {
+            "surface": "#ffffff",
+            "line": "#d6dfee",
+            "control": "#cbd5e1",
+            "control_active": "#94a3b8",
+            "text": "#0b0f19",
+            "day": "#1e293b",
+            "adjacent": "#94a3b8",
+            "button": "#e6ecf7",
+            "hover": "#dbe4f3",
+            "pressed": "#cbd5e1",
+            "accent": "#2563eb",
+            "accent_hover": "#1d4ed8",
+            "accent_pressed": "#1e40af",
+            "selected": "#2563eb",
+            "selected_border": "#ffffff",
+            "on_accent": "#ffffff",
+            "error": "#dc2626",
+        }
+    return {
+        "surface": "#181a20",
+        "line": "#2d313d",
+        "control": "#3a3f4e",
+        "control_active": "#565d70",
+        "text": "#f4f6fa",
+        "day": "#d6dce8",
+        "adjacent": "#6b7280",
+        "button": "#23252c",
+        "hover": "#2d303a",
+        "pressed": "#353946",
+        "accent": "#2563eb",
+        "accent_hover": "#3b82f6",
+        "accent_pressed": "#1d4ed8",
+        "selected": "#2563eb",
+        "selected_border": "#181a20",
+        "on_accent": "#ffffff",
+        "error": "#fb7185",
+    }
+
+
+def _build_popup_qss(theme="dark"):
+    p = _date_palette(theme)
+    return f"""
+QFrame#taskDatePopup {{ background:transparent; border:none; }}
+QLabel {{ background:transparent; color:{p['text']}; font-size:13px; font-family:'Segoe UI','Microsoft YaHei UI'; }}
+QLabel#taskDateMonth {{ font-size:20px; font-weight:600; }}
+QLabel#taskDateError {{ color:{p['error']}; font-size:12px; }}
+QFrame#taskDateTimeBar {{ background:{p['button']}; border:1px solid {p['control']};
+ border-radius:8px; }}
+QFrame#taskDateTimeDivider {{ background:{p['line']}; border:none; }}
+QSpinBox {{ background:transparent; color:{p['text']}; border:2px solid transparent;
+ border-radius:6px; padding:0 18px; font-size:15px; selection-background-color:{p['selected']};
+ selection-color:{p['on_accent']}; font-family:'Segoe UI','Microsoft YaHei UI'; }}
+QSpinBox:focus {{ border-color:{p['accent']}; }}
+QSpinBox:disabled {{ color:{p['adjacent']}; }}
+QPushButton {{ background:{p['button']}; color:{p['text']}; border:1px solid {p['control']};
+ border-radius:8px; padding:0 12px; font-size:13px; font-family:'Segoe UI','Microsoft YaHei UI'; }}
+QPushButton:hover {{ background:{p['hover']}; border-color:{p['control_active']}; }}
+QPushButton:pressed {{ background:{p['pressed']}; border-color:{p['control_active']}; }}
+QPushButton:focus {{ border:2px solid {p['accent']}; }}
+QPushButton#taskDateSave {{ background:{p['accent']}; color:{p['on_accent']};
+ border-color:{p['accent']}; font-weight:600; }}
+QPushButton#taskDateSave:hover {{ background:{p['accent_hover']}; border-color:{p['accent_hover']}; }}
+QPushButton#taskDateSave:pressed {{ background:{p['accent_pressed']}; border-color:{p['accent_pressed']}; }}
+QPushButton#taskDateSave:focus {{ border:2px solid {p['text']}; }}
+QPushButton:disabled {{ background:{p['button']}; color:{p['adjacent']}; }}
+"""
+
+
 class _TriangleButton(QToolButton):
     def __init__(self, parent, upwards, compact=False):
         super().__init__(parent)
@@ -125,14 +197,15 @@ class _TriangleButton(QToolButton):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
+        p = _date_palette(getattr(self.window(), "_theme", "dark"))
         if self.underMouse() or self.hasFocus() or self.isDown():
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(DATE_PRESSED if self.isDown() else DATE_HOVER))
-            painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 5, 5)
+            painter.setBrush(QColor(p["pressed"] if self.isDown() else p["hover"]))
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 6, 6)
         if self.hasFocus():
-            painter.setPen(QPen(QColor(DATE_ACCENT), 1.5))
+            painter.setPen(QPen(QColor(p["accent"]), 1.5))
             painter.setBrush(Qt.NoBrush)
-            painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 5, 5)
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 6, 6)
         x, y = self.width() / 2, self.height() / 2
         half, height = (3, 2.5) if self.compact else (4, 3)
         direction = -1 if self.upwards else 1
@@ -140,7 +213,7 @@ class _TriangleButton(QToolButton):
                             QPointF(x + half, y - direction * height / 2),
                             QPointF(x, y + direction * height / 2)])
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(DATE_DAY_TEXT if self.compact else DATE_TEXT))
+        painter.setBrush(QColor(p["day"] if self.compact else p["text"]))
         painter.drawPolygon(points)
 
     def enterEvent(self, event):
@@ -207,11 +280,12 @@ class _DateGrid(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
+        p = _date_palette(getattr(self.window(), "_theme", "dark"))
         font = self.font()
         font.setPixelSize(14)
         painter.setFont(font)
         width = self.width() / 7
-        painter.setPen(QColor(DATE_DAY_TEXT))
+        painter.setPen(QColor(p["adjacent"]))
         for column, weekday in enumerate("一二三四五六日"):
             painter.drawText(QRectF(column * width, 0, width, self.HEADER_H), Qt.AlignCenter, weekday)
         first = self._first_date()
@@ -223,17 +297,19 @@ class _DateGrid(QWidget):
             square = QRectF(cell.center().x() - side / 2, cell.center().y() - side / 2, side, side)
             selected = day == self._selected
             if selected:
-                painter.fillRect(square, QColor(DATE_SELECTED))
-                painter.setPen(QPen(QColor(DATE_SELECTED_BORDER), 2))
-                painter.setBrush(Qt.NoBrush)
-                painter.drawRect(square.adjusted(2.5, 2.5, -2.5, -2.5))
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(p["selected"]))
+                painter.drawRoundedRect(square, 7, 7)
                 if self.hasFocus():
-                    painter.setPen(QPen(QColor(DATE_ACCENT), 1))
-                    painter.drawRect(square.adjusted(-1, -1, 1, 1))
+                    painter.setPen(QPen(QColor(p["accent"]), 1.5))
+                    painter.setBrush(Qt.NoBrush)
+                    painter.drawRoundedRect(square.adjusted(-1.5, -1.5, 1.5, 1.5), 8, 8)
             elif index == self._hovered:
-                painter.fillRect(square, QColor(DATE_HOVER))
-            painter.setPen(QColor(DATE_ON_ACCENT if selected else
-                                  DATE_DAY_TEXT if day.month() == self._page.month() else DATE_ADJACENT_TEXT))
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(p["hover"]))
+                painter.drawRoundedRect(square, 7, 7)
+            painter.setPen(QColor(p["on_accent"] if selected else
+                                  p["day"] if day.month() == self._page.month() else p["adjacent"]))
             painter.drawText(cell, Qt.AlignCenter, str(day.day()))
 
     def mousePressEvent(self, event):
@@ -339,11 +415,12 @@ class _TimeSpinBox(QSpinBox):
 class DatePopup(QFrame):
     def __init__(self, parent, point, task, on_due, on_reminder, reminder=False):
         super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint)
+        self._theme = "light" if getattr(parent, "_theme", "dark") == "light" else "dark"
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setObjectName("taskDatePopup")
         self.setAccessibleName("设置提醒时间" if reminder else "设置截止日期")
-        self.setStyleSheet(POPUP_QSS)
+        self.setStyleSheet(_build_popup_qss(self._theme))
         self.setFont(parent.font())
         self.setFixedWidth(304)
         self._point = QPoint(point)
@@ -474,9 +551,10 @@ class DatePopup(QFrame):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setBrush(QColor(DATE_SURFACE))
-        painter.setPen(QPen(QColor(DATE_LINE), 1))
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
+        p = _date_palette(getattr(self, "_theme", "dark"))
+        painter.setBrush(QColor(p["surface"]))
+        painter.setPen(QPen(QColor(p["line"]), 1))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 10, 10)
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
@@ -490,14 +568,25 @@ class DatePopup(QFrame):
 
 
 def schedule_menu(parent, task, on_due, on_reminder, on_delete=None):
+    theme = "light" if getattr(parent, "_theme", "dark") == "light" else "dark"
+    t = G.tokens(theme)
+    is_dark = t["is_dark"]
+    bg = "#1c1e24" if is_dark else "#ffffff"
+    bd = "rgba(255,255,255,20)" if is_dark else "rgba(58,80,138,40)"
+    hv = "rgba(59,130,246,42)" if is_dark else "rgba(37,99,235,22)"
+    menu_qss = (
+        f"QMenu{{background:{bg};color:{t['tx']};border:1px solid {bd};border-radius:8px;padding:4px;"
+        f"min-width:190px;font-family:'Segoe UI','Microsoft YaHei UI';font-size:12px;}}"
+        f"QMenu::item{{padding:6px 14px;border-radius:6px;}}"
+        f"QMenu::item:selected{{background:{hv};color:{t['tx']};}}"
+        f"QMenu::item:disabled{{color:{t['tx3']};}}"
+        f"QMenu::separator{{height:1px;background:{t['div_css']};margin:4px 8px;}}"
+    )
     menu = QMenu(parent)
     menu.setObjectName("taskMoreMenu")
-    menu.setStyleSheet(C.UI_MENU_QSS + f"""
-      QMenu {{ background:{C.UI_BG_CARD}; min-width:190px; }}
-      QMenu::item:disabled {{ color:{C.UI_TEXT2}; }}
-      QMenu::separator {{ height:1px; background:{C.UI_TASK_LINE}; margin:4px 8px; }}
-    """)
-    remind = menu.addMenu(icons.lucide_icon("alarm-clock", C.UI_TEXT, 16), "提醒我")
+    menu.setStyleSheet(menu_qss)
+    remind = menu.addMenu(icons.lucide_icon("alarm-clock", t["tx"], 16), "提醒我")
+    remind.setStyleSheet(menu_qss)
     day = due_date(task)
     if day is None:
         remind.addAction("先设置截止日期").setEnabled(False)
@@ -513,8 +602,9 @@ def schedule_menu(parent, task, on_due, on_reminder, on_delete=None):
     custom_reminder = remind.addAction("自定义…")
     if reminder_time(task):
         remind.addAction("取消提醒", lambda: on_reminder(0.0, None))
-    due = menu.addMenu(icons.lucide_icon("calendar-days", C.UI_TEXT, 16),
+    due = menu.addMenu(icons.lucide_icon("calendar-days", t["tx"], 16),
                        "修改截止日期" if day else "添加截止日期")
+    due.setStyleSheet(menu_qss)
     today = date.today()
     for label, value in (("今天", today), ("明天", today + timedelta(days=1)),
                          ("下周一", today + timedelta(days=7 - today.weekday()))):
@@ -536,6 +626,6 @@ def schedule_menu(parent, task, on_due, on_reminder, on_delete=None):
     custom_reminder.triggered.connect(lambda: open_picker(True))
     if on_delete:
         menu.addSeparator()
-        menu.addAction(icons.lucide_icon("trash-2", C.UI_ERROR_TEXT, 16), "删除任务", on_delete)
+        menu.addAction(icons.lucide_icon("trash-2", "#fb7185" if is_dark else "#dc2626", 16), "删除任务", on_delete)
     menu.aboutToHide.connect(menu.deleteLater)
     return menu

@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 APP_NAME = "简截"
 APP_VERSION = "4.13.7-win.1"
-APP_BUILD_ID = "R316"
+APP_BUILD_ID = "R339"
 
 
 def utility_window_flags(on_top=False):
@@ -477,7 +477,8 @@ def publish_media_file(source, directory):
 
 # ---------- 设置 ----------
 DEFAULTS = {
-    "theme": "light",           # dark / light（R133 起默认浅色 mac 风，design.md）
+    "theme": "light",           # dark / light（浅色：清透微透液态玻璃 / 暗色：烟熏曜石）
+    "liquid_glass": True,       # R324：默认启用 Win11 硬件 Acrylic 微透液态玻璃（配合 FreeType 平滑字体兼顾通透与清晰）
     "hotkey_panel": "Ctrl+Alt+Space",
     "hotkey_shot": "Ctrl+Alt+A",
     "hotkey_long": "Ctrl+Alt+S",
@@ -699,12 +700,21 @@ def palette(theme):
 _icon_cache = {}
 
 def app_icon(size=64, bg1="#4f8bf7", bg2="#8b5cf6"):
-    """应用图标：蓝紫渐变圆角方 + 白色取景框（四角括号 + 中心对焦点）。
-    纯矢量图形、不依赖系统字体：缩到 16px 任务栏尺寸仍是清晰的“框选截图”，
-    不会像文字图标那样糊成一团。"""
+    """应用图标：优先使用 R317 3D 光学取景器高分屏素材（assets/ui/app_icon.png），
+    缺失时回退程序化矢量绘制（四角括号 + 中心对焦点）。"""
     key = (size, bg1, bg2)
     if key in _icon_cache:
         return _icon_cache[key]
+    if bg1 == "#4f8bf7" and bg2 == "#8b5cf6":
+        try:
+            import glass_ui as _G
+            src = _G.load_asset_pixmap("app_icon.png")
+            if not src.isNull():
+                pm = src.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                _icon_cache[key] = pm
+                return pm
+        except Exception:
+            pass
     pm = QPixmap(size, size)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
@@ -903,17 +913,18 @@ class CaptureRightCancel(QObject):
         return False
 
 
-# ---------- R130 全局 UI 字体栈 ----------
-UI_FONT_FAMILIES = ["Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI"]
+# ---------- R130/R322 全局 UI 字体栈 ----------
+# R322：配合 Qt6 FreeType 字体引擎 + PreferNoHinting，英文/数字走 Segoe UI、中文走微软雅黑 UI，
+# 消除 GDI 强 Hinting 造成的笔画割裂与锯齿，在 125%/200% 双屏下获得类 macOS / Chromium 的顺滑抗锯齿。
+UI_FONT_FAMILIES = ["Segoe UI", "Microsoft YaHei UI"]
 
 
 def apply_ui_font(app):
-    """R130 全局字体栈：拉丁/数字/标点走 Segoe UI Variable（Win11 Fluent 原生精致感），
-    中文按 family 顺序回退微软雅黑 UI——Qt 按字符逐字匹配，缺字形的 family 自动跳过。
-    注意：各窗 QSS 若单写 font-family:'Microsoft YaHei UI' 会整体掩盖本栈，须同步改栈。"""
     f = QFont(UI_FONT_FAMILIES[0])
-    if hasattr(f, "setFamilies"):                    # Qt6.1+ 家族列表回退
+    if hasattr(f, "setFamilies"):
         f.setFamilies(UI_FONT_FAMILIES)
+    f.setStyleStrategy(QFont.PreferAntialias | QFont.PreferQuality)
+    f.setHintingPreference(QFont.PreferNoHinting)
     app.setFont(f)
 
 

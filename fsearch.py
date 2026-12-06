@@ -22,7 +22,7 @@ import tempfile
 import threading
 import time
 
-from PySide6.QtCore import QPointF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QTextCharFormat, QTextLayout, QTextOption
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QProgressBar, QPushButton,
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QVBoxLayout, QWidget)
 
 import common as C
+import glass_ui as G
 import widgets as W
 from polished_controls import CrispLineEdit, crisp_window_shadow
 import search_native as N
@@ -1087,13 +1088,20 @@ QProgressBar::chunk{background:#3b82f6;border-radius:3px;width:140px;}
 
 
 _NAME_ROLE = int(Qt.UserRole) + 1
+_ISDIR_ROLE = int(Qt.UserRole) + 2
 
 
 class _SearchResultDelegate(QStyledItemDelegate):
-    def __init__(self, parent):
+    def __init__(self, parent, theme="dark"):
         super().__init__(parent)
         self._tokens = ()
         self._matches = None
+        self._theme = "light" if theme == "light" else "dark"
+
+    def set_theme(self, theme="dark"):
+        self._theme = "light" if theme == "light" else "dark"
+        if self.parent() is not None:
+            self.parent().viewport().update()
 
     def set_tokens(self, tokens):
         if tokens != self._tokens:
@@ -1103,18 +1111,15 @@ class _SearchResultDelegate(QStyledItemDelegate):
 
     @staticmethod
     def _fonts(option):
-        name_font = QFont(option.font)
-        name_font.setPixelSize(13)
-        name_font.setWeight(QFont.Normal)
-        path_font = QFont(name_font)
-        path_font.setPixelSize(11)
+        name_font = G.crisp_font(13, QFont.Medium)
+        path_font = G.crisp_font(11, QFont.Normal)
         return name_font, path_font
 
     def sizeHint(self, option, index):
         if index.data(_NAME_ROLE) is None:
             return QSize(0, 36)
         name_font, path_font = self._fonts(option)
-        return QSize(0, max(48, QFontMetrics(name_font).height() + QFontMetrics(path_font).height() + 16))
+        return QSize(0, max(50, QFontMetrics(name_font).height() + QFontMetrics(path_font).height() + 18))
 
     def paint(self, painter, option, index):
         opt = QStyleOptionViewItem(option)
@@ -1125,47 +1130,86 @@ class _SearchResultDelegate(QStyledItemDelegate):
         painter.setClipRect(option.rect)
         if not option.state & QStyle.State_Enabled:
             painter.setOpacity(0.5)
-        rect = option.rect.adjusted(16, 6, -16, -6)
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        dpr = opt.widget.devicePixelRatioF() if opt.widget is not None else 1.0
+        rect = option.rect.adjusted(14, 6, -14, -6)
         name = index.data(_NAME_ROLE)
         name_font, path_font = self._fonts(option)
         if name is None:
             painter.setFont(name_font)
-            painter.setPen(QColor("#9ca3af"))
+            painter.setPen(QColor(t["tx3"]))
             painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, index.data(Qt.DisplayRole) or "")
             painter.restore()
             return
+        # R318：彩色文件类型圆角微标 + 浅深双主题锐利配色
+        full_path = index.data(Qt.UserRole) or ""
+        ext = os.path.splitext(name)[1].lstrip(".").upper()
+        isdir_flag = index.data(_ISDIR_ROLE)
+        is_dir = bool(isdir_flag) if isdir_flag is not None else (not ext or (full_path and os.path.isdir(full_path)))
+        badge_colors = {
+            "DOC": "#2563eb", "DOCX": "#2563eb", "WPS": "#2563eb",
+            "XLS": "#16a34a", "XLSX": "#16a34a", "CSV": "#16a34a",
+            "PPT": "#ea580c", "PPTX": "#ea580c",
+            "PDF": "#e11d48", "MD": "#64748b", "TXT": "#64748b",
+            "PNG": "#7c3aed", "JPG": "#7c3aed", "JPEG": "#7c3aed", "WEBP": "#7c3aed", "GIF": "#7c3aed",
+            "MP4": "#0284c7", "MOV": "#0284c7", "ZIP": "#b45309", "7Z": "#b45309", "RAR": "#b45309",
+            "PY": "#0ea5e9", "JS": "#ca8a04", "TS": "#2563eb", "JSON": "#059669", "EXE": "#6366f1",
+        }
+        badge_col = QColor("#d97706" if is_dir else badge_colors.get(ext, "#64748b"))
+        badge = QRect(rect.left(), rect.top() + max(0, (rect.height() - 30) // 2), 30, 30)
+        painter.setRenderHint(painter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(badge_col.red(), badge_col.green(), badge_col.blue(), 42 if is_dark else 26))
+        painter.drawRoundedRect(badge, 8, 8)
+        if is_dir:
+            import icons as _ic_fs
+            pm = _ic_fs.lucide("folder", badge_col.name(), 15, dpr=dpr, sw=2.0)
+            painter.drawPixmap(badge.left() + 7, badge.top() + 7, pm)
+        else:
+            tag = ext[:4]
+            bf = G.crisp_font(8 if len(tag) >= 4 else 9, QFont.Bold, latin=True)
+            painter.setFont(bf)
+            painter.setPen(badge_col.lighter(135) if is_dark else badge_col)
+            painter.drawText(badge, Qt.AlignCenter, tag)
+        text_rect = rect.adjusted(40, 0, 0, 0)
         name_metrics = QFontMetrics(name_font)
-        display_name = name_metrics.elidedText(name, Qt.ElideRight, max(1, rect.width()))
+        display_name = name_metrics.elidedText(name, Qt.ElideRight, max(1, text_rect.width()))
         layout = QTextLayout(display_name, name_font)
         text_option = QTextOption()
         text_option.setWrapMode(QTextOption.NoWrap)
         layout.setTextOption(text_option)
         formats = []
         if self._matches is not None:
+            hi_col = QColor("#60a5fa" if is_dark else "#2563eb")
             for match in self._matches.finditer(display_name):
                 span = QTextLayout.FormatRange()
                 span.start = len(display_name[:match.start()].encode("utf-16-le")) // 2
                 span.length = len(match.group().encode("utf-16-le")) // 2
                 span.format = QTextCharFormat()
-                span.format.setForeground(QColor("#60a5fa"))
+                span.format.setForeground(hi_col)
+                span.format.setFontWeight(QFont.Bold)
                 formats.append(span)
         layout.setFormats(formats)
         layout.beginLayout()
         line = layout.createLine()
-        line.setLineWidth(max(1, rect.width()))
+        line.setLineWidth(max(1, text_rect.width()))
         layout.endLayout()
-        foreground = index.data(Qt.ForegroundRole)
-        painter.setPen(foreground.color() if foreground is not None else QColor("#eef1f7"))
-        layout.draw(painter, QPointF(rect.left(), rect.top()))
-        path_rect = rect.adjusted(0, name_metrics.height() + 3, 0, 0)
+        if is_dir:
+            name_col = QColor("#93c5fd" if is_dark else "#1d4ed8")
+        else:
+            name_col = QColor(t["tx"])
+        painter.setPen(name_col)
+        layout.draw(painter, QPointF(text_rect.left(), text_rect.top()))
+        path_rect = text_rect.adjusted(0, name_metrics.height() + 3, 0, 0)
         painter.setFont(path_font)
-        painter.setPen(QColor("#9ca3af"))
-        path = QFontMetrics(path_font).elidedText(index.data(Qt.UserRole) or "", Qt.ElideMiddle, max(1, path_rect.width()))
+        painter.setPen(QColor(t["tx3"]))
+        path = QFontMetrics(path_font).elidedText(full_path, Qt.ElideMiddle, max(1, path_rect.width()))
         painter.drawText(path_rect, Qt.AlignLeft | Qt.AlignTop, path)
         if index.row() < index.model().rowCount(index.parent()) - 1:
-            painter.setPen(QColor(255, 255, 255, 14))
+            painter.setPen(QColor(255, 255, 255, 14) if is_dark else QColor(15, 23, 42, 18))
             y = option.rect.bottom()
-            painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
+            painter.drawLine(QPointF(text_rect.left(), y), QPointF(text_rect.right(), y))
         painter.restore()
 
 
@@ -1268,14 +1312,14 @@ class FileSearchWindow(QWidget):
     _built = False                          # 本次会话是否已建过全盘索引（重复开窗不重建）
     sig_hits = Signal(int, list, bool)      # 后台查询 → 主线程渲染（代次, 结果行, 截断）
 
-    def __init__(self, auto_index=True, db=None):
+    def __init__(self, auto_index=True, db=None, theme=None):
         super().__init__(None)
         self.setWindowTitle("{} · 文件搜索".format(C.APP_NAME))
         self.resize(700, 540)
-        # R146 mac 化：统一黑透插件壳（标题栏/钉×/拖动/Esc/八向缩放）
-        root, _sub = W._plugin_shell(self, "文件搜索", min_size=(420, 320))
+        self._theme = theme if theme in ("light", "dark") else C.load_settings().get("theme", "light")
+        # R146/R318/R332：光学统一插件壳（透传 self._theme，避免 _plugin_shell 覆写主题）
+        root, _sub = W._plugin_shell(self, "文件搜索", min_size=(420, 320), theme=self._theme)
         crisp_window_shadow(self, root.parentWidget())
-        self.setStyleSheet(W.PLUGIN_QSS + FSEARCH_QSS)   # 追加结果列表/右键菜单精修
         self.db = db or db_path()
         self._worker = None
         self._seen_dirty = _DIRTY["n"]              # 从开窗当前值起算：只追开窗后的新变动（不补放历史，首轮不多跑）
@@ -1323,7 +1367,7 @@ class FileSearchWindow(QWidget):
         self.status.setMinimumHeight(16)
 
         self.listw = QListWidget()
-        self._result_delegate = _SearchResultDelegate(self.listw)
+        self._result_delegate = _SearchResultDelegate(self.listw, theme=self._theme)
         self.listw.setItemDelegate(self._result_delegate)
         self.listw.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)   # 路径两行显示/中间省略，不左右滚
         self.listw.itemDoubleClicked.connect(self._open_item)
@@ -1370,8 +1414,70 @@ class FileSearchWindow(QWidget):
         self._poll.setInterval(300)
         self._poll.timeout.connect(self._poll_worker)
         self._poll.start()
+        self.apply_theme(self._theme)
         # 构造零磁盘：窗口立即显示；索引状态/首轮查询排到下一拍（点击秒见窗，不再「未响应」）
         QTimer.singleShot(0, self._post_show)
+
+    def apply_theme(self, theme="light"):
+        self._theme = "light" if theme == "light" else "dark"
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        item_hv = "rgba(255,255,255,20)" if is_dark else "rgba(37,99,235,0.08)"
+        item_sel = "rgba(59,130,246,96)" if is_dark else "rgba(37,99,235,0.16)"
+        reidx_bg = "rgba(59,130,246,42)" if is_dark else "rgba(37,99,235,0.12)"
+        reidx_hv = "rgba(59,130,246,74)" if is_dark else "rgba(37,99,235,0.20)"
+        reidx_fg = "#93c5fd" if is_dark else "#2563eb"
+        head_hv = "rgba(255,255,255,18)" if is_dark else "rgba(15,23,42,14)"
+        menu_bg = "#1b1e29" if is_dark else "#ffffff"
+        menu_bd = "rgba(255,255,255,28)" if is_dark else "rgba(15,23,42,24)"
+        pbar_bg = "rgba(255,255,255,14)" if is_dark else "rgba(15,23,42,12)"
+        self.setStyleSheet(f"""
+        QFrame#pluginBody {{ background:{t['window_css']}; border-radius:10px;
+          border:1px solid {t['group_border_css']}; }}
+        QLabel {{ background:transparent; color:{t['tx']}; font-family:'Microsoft YaHei UI','Segoe UI'; }}
+        QToolButton#headBtn, QToolButton#windowMinimizeButton {{ background:transparent; border:none;
+          color:{t['tx2']}; font-size:13px; padding:2px 6px; border-radius:6px; }}
+        QToolButton#headBtn:hover, QToolButton#windowMinimizeButton:hover {{ background:{head_hv}; color:{t['tx']}; }}
+        QToolButton#headBtn:checked {{ color:{t['accent']}; background:{t['accent_soft_css']}; }}
+        QListWidget {{ background:{t['surface_css']}; border:1px solid {t['group_border_css']};
+          border-radius:10px; padding:4px 0; outline:0; font-family:'Microsoft YaHei UI','Segoe UI'; }}
+        QListWidget::item {{ background:transparent; border-radius:8px; margin:1px 6px; padding:0; }}
+        QListWidget::item:hover {{ background:{item_hv}; }}
+        QListWidget::item:selected {{ background:{item_sel}; }}
+        QMenu {{ background:{menu_bg}; border:1px solid {menu_bd}; border-radius:10px; padding:6px;
+          font-family:'Microsoft YaHei UI','Segoe UI'; }}
+        QMenu::item {{ background:transparent; color:{t['tx']}; padding:8px 28px 8px 14px;
+          border-radius:7px; font-size:12px; }}
+        QMenu::item:selected {{ background:{t['btn_primary']}; color:#ffffff; }}
+        QMenu::item:disabled {{ color:{t['tx3']}; }}
+        QPushButton#reidx {{ background:{reidx_bg}; color:{reidx_fg}; border:none;
+          border-radius:8px; padding:8px 16px; font-size:12px; font-weight:600;
+          font-family:'Microsoft YaHei UI','Segoe UI'; }}
+        QPushButton#reidx:hover {{ background:{reidx_hv}; }}
+        QPushButton#reidx:disabled {{ background:{pbar_bg}; color:{t['tx3']}; }}
+        QProgressBar {{ background:{pbar_bg}; border:none; border-radius:3px; max-height:6px; }}
+        QProgressBar::chunk {{ background:{t['accent']}; border-radius:3px; width:140px; }}
+        QScrollBar:vertical {{ background:transparent; width:6px; margin:4px 2px; }}
+        QScrollBar::handle:vertical {{ background:{t['scroll_handle']}; border-radius:3px; min-height:30px; }}
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background:transparent; }}
+        {G.tooltip_qss(t['name'])}
+        """)
+        if hasattr(self, "_shell_title"):
+            self._shell_title.setStyleSheet(f"color:{t['tx']};font-size:16px;font-weight:700;background:transparent;")
+        if hasattr(self, "_shell_sub"):
+            self._shell_sub.setStyleSheet(f"color:{t['tx3']};font-size:12px;background:transparent;")
+        for btn in (getattr(self, "_shell_pin", None), getattr(self, "btn_minimize", None), getattr(self, "_shell_close", None)):
+            if btn is not None and hasattr(btn, "set_theme"):
+                btn.set_theme(self._theme)
+        if hasattr(self, "_crisp_shadow") and hasattr(self._crisp_shadow, "set_theme"):
+            self._crisp_shadow.set_theme(self._theme)
+        self.edit.set_theme(self._theme)
+        footer_style = f"color:{t['tx3']};font-size:11px;background:transparent;border:none;"
+        self.status.setStyleSheet(footer_style)
+        self.meta_lbl.setStyleSheet(footer_style)
+        self._list_hint.setStyleSheet(f"color:{t['tx3']};font-size:13px;background:transparent;border:none;")
+        self._result_delegate.set_theme(self._theme)
 
     def _post_show(self):
         if self._query_closed:
@@ -1581,6 +1687,7 @@ class FileSearchWindow(QWidget):
                     it.setForeground(QColor("#93c5fd"))
                 it.setData(Qt.UserRole, p)
                 it.setData(_NAME_ROLE, name)
+                it.setData(_ISDIR_ROLE, bool(isdir))
                 it.setToolTip(p)
                 self.listw.addItem(it)
                 if p == selected_path:

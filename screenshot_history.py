@@ -298,90 +298,118 @@ class HistoryStore(QObject):
 
 
 class HistoryWindow(QWidget):
-    def __init__(self, store, on_open):
+    def __init__(self, store, on_open, theme="dark"):
         super().__init__()
+        import glass_ui as G
         import widgets as W
+        self._G = G
+        self._W = W
+        self._theme = "light" if theme == "light" else "dark"
         self.store, self.on_open = store, on_open
         self.setWindowTitle('截图历史 · 简截')
         self.setWindowIcon(QIcon(C.app_icon()))
-        self.setStyleSheet(W.BASE_QSS)
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         self.setScreen(screen)
         bounds = screen.availableGeometry()
         self.resize(min(820, bounds.width()-64), min(620, bounds.height()-64))
         self.move(bounds.center()-self.rect().center())
-        root = QVBoxLayout(self)
-        root.setContentsMargins(24, 20, 24, 20)
-        root.setSpacing(14)
-        header = QHBoxLayout()
-        title = QLabel('截图历史')
-        title.setStyleSheet(f'font-size:20px;font-weight:600;color:{C.UI_TEXT};')
-        header.addWidget(title)
-        header.addStretch()
-        self.clear = QPushButton('清空历史')
-        self.clear.clicked.connect(lambda: self.remove())
-        header.addWidget(self.clear)
-        root.addLayout(header)
+        bl, self._sub_lbl = W._plugin_shell(self, '截图历史', '原图与标注可继续编辑',
+                                            min_size=(540, 400), theme=self._theme)
+        bar = QHBoxLayout()
+        bar.setContentsMargins(2, 0, 2, 0)
         self.summary = QLabel()
-        self.summary.setStyleSheet(f'color:{C.UI_TEXT2};font-size:12px;')
-        root.addWidget(self.summary)
+        bar.addWidget(self.summary, 1)
+        self.clear = QPushButton('清空历史')
+        self.clear.setCursor(Qt.PointingHandCursor)
+        self.clear.clicked.connect(lambda: self.remove())
+        bar.addWidget(self.clear)
+        bl.addLayout(bar)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        root.addWidget(self.scroll, 1)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.viewport().setAutoFillBackground(False)
+        bl.addWidget(self.scroll, 1)
         self.status = QLabel('原图与标注保存在本机，导出的图片不会随历史清理。')
         self.status.setWordWrap(True)
-        self.status.setStyleSheet(f'color:{C.UI_TEXT2};font-size:11px;')
-        root.addWidget(self.status)
+        bl.addWidget(self.status)
         store.changed.connect(self.refresh)
+        self.apply_theme(self._theme)
+
+    def apply_theme(self, theme="dark"):
+        self._theme = "light" if theme == "light" else "dark"
+        t = self._G.tokens(self._theme)
+        self._W.apply_plugin_shell_theme(self, self._theme)
+        self.setStyleSheet(self._W.build_plugin_qss(self._theme) + """
+        QScrollArea { border:none; background:transparent; }
+        QScrollArea > QWidget { background:transparent; }
+        """)
+        self.summary.setStyleSheet(f"color:{t['tx2']};font-size:12px;background:transparent;")
+        self.status.setStyleSheet(f"color:{t['tx3']};font-size:11px;background:transparent;")
         self.refresh()
 
     def refresh(self):
+        t = self._G.tokens(self._theme)
+        is_dark = t['is_dark']
+        card_bg = '#1c1e24' if is_dark else '#ffffff'
+        card_bd = 'rgba(255,255,255,20)' if is_dark else 'rgba(58,80,138,34)'
+        thumb_bg = '#111216' if is_dark else '#edf2fb'
         scroll_position = self.scroll.verticalScrollBar().value()
         records = self.store.records()
         self.clear.setEnabled(bool(records))
         size = sum(item.get('bytes', 0) for item in records)/1048576
         self.summary.setText(f'最近 {LIMIT} 条 · 本地占用 {size:.1f} MiB / 256 MiB')
         body = QWidget()
+        body.setObjectName('histBody')
+        body.setAutoFillBackground(False)
+        body.setStyleSheet('QWidget#histBody{background:transparent;}')
         layout = QVBoxLayout(body)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(0, 2, 4, 2)
         layout.setSpacing(10)
         if not records:
             empty = QLabel('完成一次截图后，可在这里继续编辑\n原图、标注和画布样式会一起保留')
             empty.setAlignment(Qt.AlignCenter)
-            empty.setStyleSheet(f'color:{C.UI_TEXT2};font-size:13px;line-height:1.6;')
+            empty.setStyleSheet(f"color:{t['tx2']};font-size:13px;line-height:1.6;background:transparent;")
             layout.addStretch()
             layout.addWidget(empty)
         for item in records:
             row = QFrame()
-            row.setStyleSheet(f'QFrame{{background:#191f2b;border:1px solid {C.UI_BORDER};border-radius:10px;}}QLabel{{border:none;background:transparent;}}')
+            row.setObjectName('histRow')
+            row.setStyleSheet(
+                f'QFrame#histRow{{background:{card_bg};border:1px solid {card_bd};border-radius:10px;}}'
+                'QFrame#histRow QLabel{border:none;background:transparent;}'
+            )
             line = QHBoxLayout(row)
             line.setContentsMargins(14, 12, 14, 12)
             line.setSpacing(14)
             preview = QLabel()
             preview.setFixedSize(96, 76)
             preview.setAlignment(Qt.AlignCenter)
+            preview.setStyleSheet(f'background:{thumb_bg};border-radius:7px;')
             pixmap = QPixmap.fromImage(QImage(str(self.store.root/(item['id']+'-preview.png'))))
             preview.setPixmap(pixmap.scaled(96, 76, Qt.KeepAspectRatio, Qt.SmoothTransformation))
             line.addWidget(preview)
             text = QVBoxLayout()
             title = QLabel(time.strftime('截图 · %m月%d日 %H:%M', time.localtime(item['created'])))
-            title.setStyleSheet(f'font-size:13px;font-weight:600;color:{C.UI_TEXT};')
+            title.setStyleSheet(f"font-size:13px;font-weight:600;color:{t['tx']};")
             text.addWidget(title)
             detail = QLabel(f"{item['width']} × {item['height']} · {item.get('objects',0)} 个标注"+(' · 已美化' if item.get('beauty') else ''))
-            detail.setStyleSheet(f'color:{C.UI_TEXT2};font-size:11px;')
+            detail.setStyleSheet(f"color:{t['tx2']};font-size:11px;")
             text.addWidget(detail)
             line.addLayout(text, 1)
             edit = QPushButton('继续编辑')
-            edit.setStyleSheet('background:#2563eb;color:white;border:none;border-radius:7px;padding:8px 12px;')
+            edit.setObjectName('primaryBtn')
+            edit.setCursor(Qt.PointingHandCursor)
             edit.clicked.connect(lambda _=False, identifier=item['id']: self.open(identifier))
             line.addWidget(edit)
             remove = QPushButton('删除')
+            remove.setCursor(Qt.PointingHandCursor)
             remove.clicked.connect(lambda _=False, identifier=item['id']: self.remove(identifier))
             line.addWidget(remove)
             layout.addWidget(row)
         layout.addStretch()
         old = self.scroll.takeWidget()
         self.scroll.setWidget(body)
+        body.setAutoFillBackground(False)
         if old is not None:
             old.deleteLater()
         layout.activate()
@@ -394,8 +422,33 @@ class HistoryWindow(QWidget):
             self.status.setText(str(error))
 
     def remove(self, identifier=None):
-        if QMessageBox.question(self, '清理截图历史', '删除这条可编辑记录？导出的图片会保留。' if identifier else
-                                '清空所有可编辑截图历史？导出的图片会保留。', QMessageBox.Yes|QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
+        prompt = ('删除这条可编辑记录？导出的图片会保留。' if identifier else
+                  '清空所有可编辑截图历史？导出的图片会保留。')
+        dlg = self._W.CardDialog('历', '清理截图历史', on_top=True, parent=self, theme=self._theme)
+        dlg.setFixedWidth(400)
+        msg = QLabel(prompt, dlg.body)
+        msg.setWordWrap(True)
+        t = self._G.tokens(self._theme)
+        msg.setStyleSheet(f"color:{t['tx2']};font-size:13px;padding:4px 0 8px 0;background:transparent;")
+        dlg.content_lay.addWidget(msg)
+        row = QHBoxLayout()
+        row.addStretch()
+        cancel = QPushButton('取消', dlg.body)
+        cancel.setCursor(Qt.PointingHandCursor)
+        cancel.clicked.connect(dlg.reject)
+        confirm = QPushButton('删除' if identifier else '清空历史', dlg.body)
+        confirm.setCursor(Qt.PointingHandCursor)
+        confirm.setStyleSheet(
+            "QPushButton{background:#dc2626;color:#ffffff;border:none;border-radius:8px;"
+            "padding:7px 16px;font-size:12px;font-weight:600;}"
+            "QPushButton:hover{background:#ef4444;}"
+            "QPushButton:pressed{background:#b91c1c;}"
+        )
+        confirm.clicked.connect(dlg.accept)
+        row.addWidget(cancel)
+        row.addWidget(confirm)
+        dlg.content_lay.addLayout(row)
+        if dlg.exec() != dlg.DialogCode.Accepted:
             return
         try:
             self.store.remove(identifier)

@@ -39,6 +39,11 @@ if "--wait-parent" in sys.argv:
 # 本应用的 NumPy 只做逐像素运算；OpenBLAS 默认线程池会为闲置线程预留数百 MB。
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
+# R322：Windows 实机默认切换 Qt6 FreeType 字体引擎（替代老旧 GDI 强网格对齐），
+# 配合 PreferNoHinting 与真实字重映射，消除 125%/200% DPI 下的中文笔画割裂与锯齿。
+if sys.platform == "win32" and "--smoke" not in sys.argv and "-platform" not in sys.argv:
+    os.environ.setdefault("QT_QPA_PLATFORM", "windows:fontengine=freetype")
+
 # —— 环境加固：本机 Python（C:\python.exe）的 site-packages 解析受启动环境/cwd 影响，
 # mss 等时有时无。显式补上，保证任何环境下都能导入。必须先于第三方导入执行。
 for _sp in (os.path.join(sys.prefix, "Lib", "site-packages"), r"C:\Lib\site-packages"):
@@ -220,7 +225,7 @@ def restart_hotkeys(bindings):
 
 # ---------------- 屏上 toast ----------------
 class ToastWindow(QWidget):
-    """按用户选择的屏幕角落浮出提示。"""
+    """按用户选择的屏幕角落浮出提示（支持浅深双主题与锐利字体）。"""
 
     def __init__(self, parent=None, settings=None):
         super().__init__(parent, Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint
@@ -232,13 +237,25 @@ class ToastWindow(QWidget):
         self.lbl.setContentsMargins(16, 9, 16, 9)
         self.lbl.setMaximumWidth(520)
         self.lbl.setWordWrap(True)
-        self.lbl.setStyleSheet("background:rgba(18,20,28,238);color:#ffffff;"
-                               "border-radius:8px;font-size:13px;")
+        self.apply_theme(self._settings.get("theme", "light"))
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.hide)
 
+    def apply_theme(self, theme="light"):
+        if theme == "light":
+            self.lbl.setStyleSheet(
+                "background:#ffffff;color:#0b0f19;"
+                "border:1px solid rgba(58,80,138,42);border-radius:9px;"
+                "font-family:'Segoe UI','Microsoft YaHei UI';font-size:13px;font-weight:500;")
+        else:
+            self.lbl.setStyleSheet(
+                "background:#181a20;color:#f4f6fa;"
+                "border:1px solid rgba(255,255,255,26);border-radius:9px;"
+                "font-family:'Segoe UI','Microsoft YaHei UI';font-size:13px;font-weight:500;")
+
     def show_msg(self, msg):
+        self.apply_theme(self._settings.get("theme", "light"))
         self.lbl.setText(msg)
         self.lbl.adjustSize()
         self.resize(self.lbl.size())
@@ -293,10 +310,6 @@ class ShotNotifyCard(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         self.body = QFrame(self)
         self.body.setObjectName("shotNotify")
-        self.body.setStyleSheet(
-            "QFrame#shotNotify{background:rgba(16,20,30,232);"
-            "border:1px solid rgba(255,255,255,18);border-radius:10px;}"
-            "QLabel{background:transparent;color:#e5e7eb;}")
         _sh = QGraphicsDropShadowEffect(self)
         _sh.setBlurRadius(26)
         _sh.setOffset(0, 4)
@@ -309,36 +322,58 @@ class ShotNotifyCard(QWidget):
         self.thumb = QLabel(self.body)
         self.thumb.setFixedSize(self.THUMB_W, self.THUMB_H)
         self.thumb.setAlignment(Qt.AlignCenter)
-        self.thumb.setStyleSheet("background:rgba(0,0,0,120);border-radius:6px;")
         h.addWidget(self.thumb, 0, Qt.AlignVCenter)
         v = QVBoxLayout()
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(3)
         self.title = QLabel(self.body)
-        self.title.setStyleSheet("font-size:13px;font-weight:600;color:#f9fafb;")
         self.sub = QLabel(self.body)
-        self.sub.setStyleSheet("font-size:11px;color:#9ca3af;")
         v.addWidget(self.title)
         v.addWidget(self.sub)
         h.addLayout(v, 1)
-        import icons
         self.send_button = QPushButton(self.body)
         self.send_button.setAutoDefault(False)
         self.send_button.setFixedSize(32, 32)
-        self.send_button.setIcon(icons.lucide_icon("smartphone", C.UI_TEXT, 18, sw=2.2))
         self.send_button.setIconSize(QSize(18, 18))
         self.send_button.setToolTip("发送到设备")
         self.send_button.setAccessibleName("发送到设备")
         self.send_button.setCursor(Qt.PointingHandCursor)
-        self.send_button.setStyleSheet(
-            f"QPushButton{{background:{C.UI_BG_CARD};border:1px solid {C.UI_TEXT3};border-radius:6px;padding:0;}}"
-            f"QPushButton:hover,QPushButton:pressed{{background:{C.UI_POPUP_BG};}}"
-            f"QPushButton:focus{{border-color:{C.UI_ACCENT};}}")
         self.send_button.clicked.connect(self._send)
         h.addWidget(self.send_button)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._expire)
+        self.apply_theme()
+
+    def apply_theme(self, theme=None):
+        import glass_ui as G
+        import icons
+        resolved = theme or (self._settings.get("theme", "light") if isinstance(self._settings, dict) else "dark")
+        self._theme = "light" if resolved == "light" else "dark"
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        bg = "rgba(22,24,30,242)" if is_dark else "rgba(255,255,255,246)"
+        bd = "rgba(255,255,255,22)" if is_dark else "rgba(58,80,138,44)"
+        thumb_bg = "#111216" if is_dark else "#edf2fb"
+        btn_bg = "#23252c" if is_dark else "#e6ecf7"
+        btn_hv = "#2d303a" if is_dark else "#d8e1f0"
+        btn_bd = "rgba(255,255,255,20)" if is_dark else "rgba(15,23,42,18)"
+        self.body.setStyleSheet(
+            f"QFrame#shotNotify{{background:{bg};border:1px solid {bd};border-radius:10px;}}"
+            f"QLabel{{background:transparent;color:{t['tx']};font-family:'Segoe UI','Microsoft YaHei UI';}}"
+        )
+        self.thumb.setStyleSheet(f"background:{thumb_bg};border-radius:6px;")
+        self.title.setStyleSheet(f"font-size:13px;font-weight:600;color:{t['tx']};background:transparent;")
+        self.sub.setStyleSheet(f"font-size:11px;color:{t['tx2']};background:transparent;")
+        self.send_button.setIcon(icons.lucide_icon("smartphone", t["tx"], 18, sw=2.1))
+        self.send_button.setStyleSheet(
+            f"QPushButton{{background:{btn_bg};border:1px solid {btn_bd};border-radius:7px;padding:0;}}"
+            f"QPushButton:hover,QPushButton:pressed{{background:{btn_hv};}}"
+            f"QPushButton:focus{{border-color:{t['accent']};}}"
+        )
+        eff = self.body.graphicsEffect()
+        if isinstance(eff, QGraphicsDropShadowEffect):
+            eff.setColor(QColor(0, 0, 0, 130) if is_dark else QColor(36, 54, 108, 62))
 
     def _expire(self):
         self._on_edit = None                 # 通知消失后释放回调捕获的原尺寸截图
@@ -356,6 +391,7 @@ class ShotNotifyCard(QWidget):
         """接收 QImage/QPixmap（可带 DPR）；只将缩略尺寸转换为 QPixmap。"""
         from PySide6.QtCore import QRectF
         from PySide6.QtGui import QPainter, QPainterPath
+        self.apply_theme()
         self._on_edit = on_edit
         self._on_send = on_send
         self.send_button.setVisible(on_send is not None)
@@ -572,6 +608,8 @@ class Controller(QObject):
         except Exception:
             pass
         self._pick_cb = None
+        import glass_ui as _G_tt
+        _G_tt.apply_app_tooltip_theme(self.S.get("theme", "light"))
         self._toast = ToastWindow(settings=self.S)        # 屏上提示（托盘气泡会被系统折叠吞掉）
         self._shot_notify = ShotNotifyCard(settings=self.S)   # R154 截图/长截图完成缩略图通知卡（点击进编辑）
         # R107 轻量版无任务清单入口：不建组件（省窗体/读盘开销）；note() 无调用路径
@@ -875,6 +913,8 @@ class Controller(QObject):
     def phone_receive(self, arg=""):
         current = getattr(self, "_phone_dialog", None)
         if current is not None:
+            if hasattr(current, "apply_theme"):
+                current.apply_theme(self.S.get("theme", "light"))
             current.showNormal()
             if getattr(current, "exchange_pane", None):
                 current.exchange_pane.refresh()
@@ -883,7 +923,8 @@ class Controller(QObject):
         dialog = W.PhoneReceiveDialog(self._phone_config(), self._toggle_phone_receive,
                                        self._save_phone_config, self._allow_phone_lan,
                                        on_exchange=({"store": self._exchange, "send": self._send_exchange}
-                                                    if getattr(self, "_exchange", None) else None))
+                                                    if getattr(self, "_exchange", None) else None),
+                                       theme=self.S.get("theme", "light"))
         self._phone_dialog = dialog
         generation = object()
         self._phone_dialog_generation = generation
@@ -1034,13 +1075,15 @@ class Controller(QObject):
             QApplication.instance().aboutToQuit.connect(self._mirror_session.shutdown)
         dialog = self._mirror_dialog
         if dialog is not None:
+            if hasattr(dialog, "apply_theme"):
+                dialog.apply_theme(self.S.get("theme", "light"))
             dialog.showNormal() if dialog.isMinimized() else dialog.show()
             dialog.raise_()
             dialog.activateWindow()
             if self._mirror_session.state in ("idle", "error"):
                 QTimer.singleShot(0, dialog.begin)
             return
-        dialog = MirrorDialog(self._mirror_session, self.S, self.panel)
+        dialog = MirrorDialog(self._mirror_session, self.S, self.panel, theme=self.S.get("theme", "light"))
         self._mirror_dialog = dialog
 
         def forget(_object=None):
@@ -1219,28 +1262,34 @@ class Controller(QObject):
         if not pm.save(tmp, "PNG"):
             self.toast("OCR 失败：无法暂存截图")
             return
-        d = QDialog()
-        d.setWindowTitle(f"{C.APP_NAME} · 提取文字（离线 OCR）")
-        d.setWindowFlag(Qt.WindowMinimizeButtonHint, True)
-        lay = QVBoxLayout(d)
-        stat = QLabel("正在识别…（Windows 离线 OCR，约 1-3 秒）")
-        stat.setStyleSheet("color:#8a92a6;font-size:12px;")
-        txt = QTextEdit()
+        import glass_ui as G
+        cur_theme = self.S.get("theme", "light")
+        gt = G.tokens(cur_theme)
+        d = W.CardDialog("文", "提取文字", "Windows 离线 OCR", on_top=True, parent=self.panel, theme=cur_theme)
+        stat = QLabel("正在识别…（Windows 离线 OCR，约 1-3 秒）", d.body)
+        stat.setStyleSheet(f"color:{gt['tx2']};font-size:12px;background:transparent;")
+        txt = QTextEdit(d.body)
         txt.setReadOnly(True)
+        txt.setStyleSheet(
+            f"background:{gt['input_bg_css']};color:{gt['tx']};border:1px solid {gt['input_border_css']};"
+            f"border-radius:8px;padding:8px 10px;font-size:13px;font-family:'Segoe UI','Microsoft YaHei UI';"
+        )
         row = QHBoxLayout()
-        b1 = QPushButton("复制文字")
+        b1 = QPushButton("复制文字", d.body)
+        b1.setObjectName("primary")
+        b1.setCursor(Qt.PointingHandCursor)
         b1.setEnabled(False)
         b1.clicked.connect(lambda: QGuiApplication.clipboard().setText(txt.toPlainText()))
-        b2 = QPushButton("关闭")
+        b2 = QPushButton("关闭", d.body)
+        b2.setCursor(Qt.PointingHandCursor)
         b2.clicked.connect(d.accept)
         row.addStretch()
-        row.addWidget(b1)
         row.addWidget(b2)
-        lay.addWidget(stat)
-        lay.addWidget(txt)
-        lay.addLayout(row)
-        d.resize(520, 420)
-        d.setWindowFlag(Qt.WindowStaysOnTopHint, True)   # 不被其他置顶窗挡住
+        row.addWidget(b1)
+        d.content_lay.addWidget(stat)
+        d.content_lay.addWidget(txt, 1)
+        d.content_lay.addLayout(row)
+        d.resize(540, 440)
         holder = {"done": False}
 
         def work():
@@ -1266,7 +1315,7 @@ class Controller(QObject):
 
     def qr_gen(self, arg=""):
         # R91：系统默认对话框 → 全局基准模态卡片（输入卡 + 结果卡）
-        dlg = W.QrInputDialog(on_top=True)
+        dlg = W.QrInputDialog(on_top=True, theme=self.S.get("theme", "light"))
         if dlg.exec() != QDialog.Accepted:
             return
         text = dlg.text()
@@ -1279,7 +1328,7 @@ class Controller(QObject):
             return
         pm = QPixmap(path)
         QGuiApplication.clipboard().setPixmap(pm)
-        dlg = W.QrResultDialog(pm, path, on_top=True)
+        dlg = W.QrResultDialog(pm, path, on_top=True, theme=self.S.get("theme", "light"))
         # 结果卡片是模态置顶窗；将 toast 设为其 owned tool window，确保浮在卡片上方。
         _show_dialog_toast(dlg, "已复制到剪贴板", settings=self.S)
         dlg.exec()
@@ -1289,25 +1338,35 @@ class Controller(QObject):
         if not src:
             self.toast("还没有录屏文件，先录一段")
             return
-        d = QDialog()
-        d.setWindowTitle(f"{C.APP_NAME} · 一键快剪")
-        d.setWindowFlag(Qt.WindowMinimizeButtonHint, True)
-        lay = QVBoxLayout(d)
-        tip = QLabel(f"源视频（最近录屏）：\n{src}")
+        import glass_ui as G
+        cur_theme = self.S.get("theme", "light")
+        gt = G.tokens(cur_theme)
+        d = W.CardDialog("剪", "一键快剪", "按秒截取最近录屏片段", on_top=True, parent=self.panel, theme=cur_theme)
+        d.setFixedWidth(440)
+        tip = QLabel(f"源视频（最近录屏）：\n{src}", d.body)
         tip.setWordWrap(True)
-        tip.setStyleSheet("color:#8a92a6;font-size:12px;")
+        tip.setStyleSheet(f"color:{gt['tx2']};font-size:12px;background:transparent;")
         row = QHBoxLayout()
-        e1 = QLineEdit("0")
-        e2 = QLineEdit("3")
-        e1.setFixedWidth(70)
-        e2.setFixedWidth(70)
-        row.addWidget(QLabel("开始（秒）"))
+        e1 = QLineEdit("0", d.body)
+        e2 = QLineEdit("3", d.body)
+        e1.setFixedWidth(76)
+        e2.setFixedWidth(76)
+        row.addWidget(QLabel("开始（秒）", d.body))
         row.addWidget(e1)
-        row.addSpacing(8)
-        row.addWidget(QLabel("结束（秒）"))
+        row.addSpacing(10)
+        row.addWidget(QLabel("结束（秒）", d.body))
         row.addWidget(e2)
         row.addStretch()
-        go = QPushButton("截取并保存")
+        footer = QHBoxLayout()
+        footer.addStretch()
+        cancel = QPushButton("取消", d.body)
+        cancel.setCursor(Qt.PointingHandCursor)
+        cancel.clicked.connect(d.reject)
+        go = QPushButton("截取并保存", d.body)
+        go.setObjectName("primary")
+        go.setCursor(Qt.PointingHandCursor)
+        footer.addWidget(cancel)
+        footer.addWidget(go)
 
         def run():
             try:
@@ -1326,9 +1385,9 @@ class Controller(QObject):
             else:
                 self.toast(f"快剪失败 · {msg}")
         go.clicked.connect(run)
-        lay.addWidget(tip)
-        lay.addLayout(row)
-        lay.addWidget(go)
+        d.content_lay.addWidget(tip)
+        d.content_lay.addLayout(row)
+        d.content_lay.addLayout(footer)
         d.exec()
 
     def imgedit(self, arg=""):
@@ -1343,6 +1402,7 @@ class Controller(QObject):
         dialog = self._settings_dialog
         if dialog is not None:
             dialog.set_autostart(EX.autostart_enabled())
+            dialog.apply_theme(self.S.get("theme", "light"))
             if dialog.isMinimized():
                 dialog.showNormal()
             dialog.raise_()
@@ -1351,6 +1411,7 @@ class Controller(QObject):
                 dialog.focus_nudges()
             return
         current = C.load_settings()
+        current["theme"] = self.S.get("theme", "light")
         dialog = W.AppSettingsDialog(current, EX.autostart_enabled(), parent=self.panel)
         self._settings_dialog = dialog
 
@@ -1419,10 +1480,20 @@ class Controller(QObject):
                 self._settings_dialog = None
             dialog.deleteLater()
 
+        def select_glass(on):
+            saved, value = save_option("liquid_glass", bool(on))
+            dialog.set_glass(value)
+            if saved:
+                if hasattr(self.panel, "_sync_glass_backdrop"):
+                    self.panel._sync_glass_backdrop()
+                dialog.info.setText("已开启透明玻璃模糊（Win11 Acrylic）。" if value
+                                    else "已切换为光学柔光釉面（保留最高字体锐度）。")
+
         dialog.hotkeysRequested.connect(edit_hotkeys)
         dialog.positionSelected.connect(select_position)
         dialog.cursorSelected.connect(select_cursor)
         dialog.autostartToggled.connect(lambda on: self.set_autostart(on, dialog))
+        dialog.glassToggled.connect(select_glass)
         dialog.taskNudgeChanged.connect(select_nudges)
         dialog.finished.connect(finished)
         area = self.panel.screen().availableGeometry()
@@ -1456,7 +1527,7 @@ class Controller(QObject):
 
     def toast_settings(self, arg=""):
         dialog = W.ToastPositionDialog(self.S.get("toast_corner", "bottom_right"),
-                                       parent=self.panel)
+                                       parent=self.panel, theme=self.S.get("theme", "light"))
 
         def select(corner):
             try:
@@ -1496,7 +1567,8 @@ class Controller(QObject):
         tk.update(self.S.get("shot_tool_keys", {}))
         d = W.HotkeyDialog(_HOTKEY_ACTIONS, cur, hk_parse, on_top=True,
                            extra={"title": "截图工具键 · 标注态单键切换工具（仅截图时生效）",
-                                  "actions": _STA, "cur": tk})
+                                  "actions": _STA, "cur": tk},
+                           theme=self.S.get("theme", "light"))
         _hotkey_ctl["paused"] = True
         if not stop_hotkeys():
             _hotkey_ctl["paused"] = False
@@ -1720,7 +1792,8 @@ class Controller(QObject):
     def screenshot_history(self, arg=''):
         from screenshot_history import HistoryWindow
         self._show_tool_window('_screenshot_history_window', lambda: HistoryWindow(
-            self._get_screenshot_store(), self._open_document_editor))
+            self._get_screenshot_store(), self._open_document_editor,
+            theme=self.S.get("theme", "light")))
 
     def _open_document_editor(self, document, beauty=False):
         existing = getattr(self, '_screenshot_editors', {}).get(document['id'])
@@ -1799,6 +1872,8 @@ class Controller(QObject):
                     setattr(self, generation_attribute, None)
 
             window.destroyed.connect(forget)
+        elif hasattr(window, "apply_theme"):
+            window.apply_theme(self.S.get("theme", "light"))
         window.showNormal() if window.isMinimized() else window.show()
         window.raise_()
         window.activateWindow()
@@ -1810,11 +1885,12 @@ class Controller(QObject):
         self._show_tool_window("_clip_win", lambda: W.ClipHistoryWindow(
             self.clip_history, on_pin=self.pin_pixmap,
             on_edit_text=self._clip_edit_text, on_edit_img=self._clip_edit_img,
-            on_delete=self._discard_clip_entry, on_send=self._send_exchange_entry))
+            on_delete=self._discard_clip_entry, on_send=self._send_exchange_entry,
+            theme=self.S.get("theme", "light")))
 
     def _clip_edit_text(self, t):
         """文本条目编辑：送入快记顶部，可继续补充并随快记自动保存。"""
-        window = self._show_tool_window("_notes", W.NotesWindow)
+        window = self._show_tool_window("_notes", lambda: W.NotesWindow(theme=self.S.get("theme", "light")))
         window.prepend_text(t)
         self.toast("已在快记顶部插入，可继续编辑")
 
@@ -1887,19 +1963,20 @@ class Controller(QObject):
 
     # ---- 小组件 ----
     def todo(self, arg=""):
-        self._show_tool_window("_todo", W.TodoWindow)
+        self._show_tool_window("_todo", lambda: W.TodoWindow(theme=self.S.get("theme", "light")))
 
     def notes(self, arg=""):
-        self._show_tool_window("_notes", W.NotesWindow)
+        self._show_tool_window("_notes", lambda: W.NotesWindow(theme=self.S.get("theme", "light")))
 
     def calendar(self, arg=""):
-        self._show_tool_window("_cal", W.CalendarWindow)
+        self._show_tool_window("_cal", lambda: W.CalendarWindow(theme=self.S.get("theme", "light")))
 
     def pomodoro(self, arg=""):
         # 计时状态和定时器在窗口内；关闭仅隐藏，重开复用，避免计时重置或重复。
         self._show_tool_window("_pomo", lambda: W.PomodoroWindow(
             self.S, notify=lambda t, m: self.tray.showMessage(
-                t, m, QSystemTrayIcon.Information, 2200)), delete_on_close=False)
+                t, m, QSystemTrayIcon.Information, 2200),
+            theme=self.S.get("theme", "light")), delete_on_close=False)
 
     def _prewarm_fsearch(self):
         import fsearch
@@ -1910,6 +1987,8 @@ class Controller(QObject):
         # 已开着就置前，避免双实例并发重建同一索引库。
         w = getattr(self, "_fswin", None)
         if w is not None and (w.isVisible() or w.isMinimized()):
+            if hasattr(w, "apply_theme"):
+                w.apply_theme(self.S.get("theme", "light"))
             if w.isMinimized():
                 w.showNormal()
             w.raise_()
@@ -1918,7 +1997,7 @@ class Controller(QObject):
             import fsearch                       # R120 懒导入：顶层不再硬引，Lite 打包整体裁（sqlite3 随之排出）
             if w is not None:
                 w.close()
-            self._fswin = fsearch.FileSearchWindow()
+            self._fswin = fsearch.FileSearchWindow(theme=self.S.get("theme", "light"))
             generation = object()
             self._fswin_generation = generation
             self._fswin.setAttribute(Qt.WA_DeleteOnClose, True)
@@ -1939,6 +2018,8 @@ class Controller(QObject):
         # 面板点「网速」就只剩一个托盘错误气泡（连坑两轮的真凶）。
         w = self._netspeed_w
         if w is not None and w.isMinimized():
+            if hasattr(w, "apply_theme"):
+                w.apply_theme(self.S.get("theme", "light"))
             w.showNormal()
             w.raise_()
             w.activateWindow()
@@ -1946,7 +2027,7 @@ class Controller(QObject):
             w.close()
             self._netspeed_w = None
         else:
-            w = W.NetSpeedWidget()
+            w = W.NetSpeedWidget(theme=self.S.get("theme", "light"))
             generation = object()
             self._netspeed_generation = generation
             self._netspeed_w = w
@@ -1971,10 +2052,36 @@ class Controller(QObject):
         EX.show_desktop()
 
     def theme(self, arg=""):
-        self.S["theme"] = "light" if self.S.get("theme", "dark") == "dark" else "dark"
+        new_theme = "light" if self.S.get("theme", "light") == "dark" else "dark"
+        self.S["theme"] = new_theme
         C.save_settings(self.S)
+        import glass_ui as _G_tt
+        _G_tt.apply_app_tooltip_theme(new_theme)
         self.panel.retheme()
-        self.toast("主题已切换 · " + self.S["theme"])
+        live_windows = (
+            self._settings_dialog,
+            getattr(self, "_fswin", None),
+            self._toast,
+            self._shot_notify,
+            getattr(self, "_screenshot_history_window", None),
+            getattr(self, "_clip_win", None),
+            getattr(self, "_todo", None),
+            getattr(self, "_notes", None),
+            getattr(self, "_cal", None),
+            getattr(self, "_pomo", None),
+            getattr(self, "_netspeed_w", None),
+            getattr(self, "_phone_dialog", None),
+            getattr(self, "_mirror_dialog", None),
+            getattr(self.tasks, "widget", None),
+            getattr(getattr(self.tasks, "today_nudges", None), "card", None),
+        )
+        for win in live_windows:
+            if win is not None and hasattr(win, "apply_theme"):
+                try:
+                    win.apply_theme(new_theme)
+                except RuntimeError:
+                    pass
+        self.toast("已切换为烟熏曜石主题" if new_theme == "dark" else "已切换为液态玻璃主题")
 
     # ---- 存放位置 ----
     def save_dir(self, arg=""):
@@ -2001,7 +2108,7 @@ class Controller(QObject):
             from storage_ui import StorageDialog
             import storage
             settings = C.load_settings()
-            dialog = StorageDialog(settings, parent=self.panel)
+            dialog = StorageDialog(settings, parent=self.panel, theme=self.S.get("theme", "light"))
             while dialog.exec() == QDialog.Accepted:
                 values = dialog.values()
                 current = {"save_dir": C.output_dir(False), "data_dir": C.data_dir(),
@@ -2077,11 +2184,18 @@ class Controller(QObject):
 def retheme(panel):
     panel.pal = C.palette(panel.S.get("theme", "dark"))
     panel.setStyleSheet(panel.qss())
-    if hasattr(panel, "_render_storage_paths"):      # R116 存放条弱文本/失效红随主题重上
+    if hasattr(panel, "_render_storage_paths"):
         panel._render_storage_paths()
-    import panel as _PNM                             # R159：头部三钮双图标随主题重着色（防跨主题残色）
+    if hasattr(panel, "_sync_footer_chrome"):
+        panel._sync_footer_chrome()
+    if hasattr(panel, "_sync_glass_backdrop"):
+        panel._sync_glass_backdrop()
+    import panel as _PNM
     for _hb in panel.findChildren(_PNM._HoverIconBtn):
         _hb.retint(panel.pal)
+    for _w, _, _ in getattr(panel, "rows", ()):
+        _w.update()
+    panel.update()
 
 
 Panel.retheme = retheme

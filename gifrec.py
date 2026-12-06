@@ -96,9 +96,10 @@ class GifBar(QWidget):
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setWindowIcon(QIcon(C.app_icon()))
         self.setStyleSheet(
-            "QWidget{background:rgba(16,18,28,235);border:none;border-radius:10px;}"   # R134：白色描边退役；R146 圆角收 mac 档
-            "QLabel{color:#dfe4ef;font-size:12.5px;background:transparent;border:none;}"
-            "QLabel#dim{color:#8b93a7;font-size:12px;background:transparent;border:none;}")
+            "QWidget{background:rgba(20,22,28,238);border:none;border-radius:10px;"
+            "font-family:'Segoe UI','Microsoft YaHei UI';}"
+            "QLabel{color:#f4f6fa;font-size:12.5px;background:transparent;border:none;}"
+            "QLabel#dim{color:#9ca3af;font-size:12px;background:transparent;border:none;}")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(14, 8, 14, 8)
         lay.setSpacing(8)
