@@ -263,7 +263,12 @@ Write-Output $result.Text
 '''
 
 def ocr_image(path):
-    """系统自带 OCR（离线）。返回 (ok, text)；引擎缺失时提示装语言包。"""
+    """统一离线 OCR：优先高精度 RapidOCR 按需组件，未安装自动回退系统自带 OCR。"""
+    try:
+        import ocr_engine
+        return ocr_engine.recognize_text(path, prefer_pro=True)
+    except Exception:
+        pass
     try:
         env = {**os.environ, "JG_IMG": path}
         r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",

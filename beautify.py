@@ -94,6 +94,36 @@ def geometry(width, height, settings):
     return QSize(ow, oh), QRectF((ow - width) / 2, (oh - height) / 2, width, height)
 
 
+def _draw_crisp_subject(painter, rect, image):
+    """按物理像素 1:1 对齐绘制主体图：若 QPixmap 已按目标物理尺寸预缩好，跳过 Qt 二次双线性重采样杜绝发糊。"""
+    if image is None:
+        return
+    if isinstance(image, QPixmap):
+        tr = painter.transform()
+        dev = painter.device()
+        dpr = max(1.0, float(dev.devicePixelRatioF() if (dev is not None and hasattr(dev, 'devicePixelRatioF')) else 1.0))
+        mapped = tr.mapRect(rect)
+        pw = round(mapped.width() * dpr)
+        ph = round(mapped.height() * dpr)
+        if abs(image.width() - pw) <= 2 and abs(image.height() - ph) <= 2 and not tr.isRotating():
+            painter.save()
+            painter.resetTransform()
+            # 对齐到精确物理整数坐标，以原分辨率 1:1 零模糊直绘
+            ix = round(mapped.x() * dpr) / dpr
+            iy = round(mapped.y() * dpr) / dpr
+            pm = QPixmap(image)
+            pm.setDevicePixelRatio(dpr)
+            painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
+            painter.drawPixmap(QPointF(ix, iy), pm)
+            painter.restore()
+            return
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        painter.drawPixmap(rect, image, QRectF(image.rect()))
+    else:
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        painter.drawImage(rect, image)
+
+
 def paint(painter, image, settings, original_size=None):
     settings = normalize(settings)
     original_size = original_size or image.size()
@@ -101,12 +131,7 @@ def paint(painter, image, settings, original_size=None):
     painter.setRenderHint(QPainter.Antialiasing, True)
     painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
     if not settings['enabled']:
-        if image is not None:
-            if isinstance(image, QPixmap):
-                painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
-                painter.drawPixmap(rect, image, QRectF(image.rect()))
-            else:
-                painter.drawImage(rect, image)
+        _draw_crisp_subject(painter, rect, image)
         return
     key = settings['background']
     canvas_rect = QRectF(0, 0, size.width(), size.height())
@@ -137,12 +162,7 @@ def paint(painter, image, settings, original_size=None):
     clip.addRoundedRect(rect, radius, radius)
     painter.save()
     painter.setClipPath(clip)
-    if image is not None:
-        if isinstance(image, QPixmap):
-            painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
-            painter.drawPixmap(rect, image, QRectF(image.rect()))
-        else:
-            painter.drawImage(rect, image)
+    _draw_crisp_subject(painter, rect, image)
     painter.restore()
     painter.setBrush(Qt.NoBrush)
     painter.setPen(QPen(QColor(15, 23, 42, 24), 1))
@@ -206,7 +226,9 @@ class BeautyPreview(QWidget):
 
     def _placement(self):
         size, rect = geometry(self.original_size.width(), self.original_size.height(), self.settings)
-        scale = min(max(1, self.width()-48)/max(1, size.width()),
+        dpr = max(1.0, float(self.devicePixelRatioF() or 1.0))
+        scale = min(1.0 / dpr,
+                    max(1, self.width()-48)/max(1, size.width()),
                     max(1, self.height()-48)/max(1, size.height()))
         return size, rect, scale, (self.width()-size.width()*scale)/2, (self.height()-size.height()*scale)/2
 

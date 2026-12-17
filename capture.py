@@ -32,12 +32,12 @@ DEFAULT_SHOT_TOOL_KEYS = {"select": "V", "rect": "R", "ellipse": "O", "arrow": "
 # 固定键不进自定义卡（工具键已可自定义，动作键再开一档卡片价值低、键面冲突管理变复杂）
 # R152 尾加 keys=K：键盘钮（设置入口）也补单键，用户点名「整体统一」；叉/对贴 Esc/↩ 标签
 # （Enter/Esc 键路早已存在，只补标签不新增键路）；K 与工具键冲突时工具优先（同 R144 语义）
-DEFAULT_SHOT_ACT_KEYS = {"ocr": "X", "gif": "G", "rec": "C", "longshot": "L", "beautify": "F",
+DEFAULT_SHOT_ACT_KEYS = {"ocr": "X", "table": "Q", "gif": "G", "rec": "C", "longshot": "L", "beautify": "F",
                          "save": "S", "pin": "B", "keys": "K"}
-SHOT_ACT_METHODS = {"ocr": "do_ocr", "rec": "start_rec", "gif": "start_gif",
+SHOT_ACT_METHODS = {"ocr": "do_ocr", "table": "do_ocr_table", "rec": "start_rec", "gif": "start_gif",
                     "longshot": "start_longshot", "beautify": "do_beautify", "save": "do_save", "pin": "do_pin",
                     "keys": "_open_keys_menu"}
-SHOT_ACT_LITE_SKIP = ("ocr", "rec")     # R107/R108 轻量版裁 OCR/录屏钮，键位同步裁
+SHOT_ACT_LITE_SKIP = ("ocr", "table", "rec")     # R107/R108 轻量版裁 OCR/表格/录屏钮
 # R102：聚光遮罩暗度循环档——空处单击逐级加深，满黑（255）后再点回到默认档（不关窗）
 HIGH_DIM_STEPS = (148, 195, 230, 255)
 HIGH_DIM_DEFAULT = HIGH_DIM_STEPS[0]
@@ -252,6 +252,7 @@ class ToolPropsPop(QWidget):
         _sp(self._cs_spacers)
         lay.addWidget(f)
         _sp(self._cs_spacers)
+        self._color_sep = f
         self._cs_widgets.append(f)
         self._swatches = {}
         color_names = dict(zip(COLORS, COLOR_NAMES))
@@ -297,22 +298,60 @@ class ToolPropsPop(QWidget):
                              "num": (self._btn_num_style, self._btn_num_start),
                              "high": (self._btn_high_shape,),
                              "text": (self._btn_text_background,)}
+        if not LITE and hasattr(overlay, "_run_auto_redact"):
+            _scr_pop = getattr(overlay, "screen_", None)
+            try:
+                _dpr_pop = _scr_pop.devicePixelRatio() or 1.0 if _scr_pop else None
+            except Exception:
+                _dpr_pop = None
+            _sec_opt_qss = (
+                "QPushButton{background:rgba(255,255,255,14);color:#e2e8f0;"
+                "border:none;border-radius:5px;padding:0 8px;margin-left:2px;"
+                "font-size:12px;font-weight:600;}"
+                "QPushButton:hover{background:rgba(255,255,255,28);color:#ffffff;}"
+            )
+            self._btn_redact_mosaic = _opt_btn(
+                "一键马赛克脱敏 · 自动识别手机号 / 邮箱 / 金额 / IP / 身份证 / 密钥",
+                lambda: self.ov._run_auto_redact(mode="mosaic"))
+            self._btn_redact_mosaic.setText("一键脱敏")
+            self._btn_redact_mosaic.setIcon(icons.lucide_icon("shield", "#93c5fd", 13, _dpr_pop, sw=2.1))
+            self._btn_redact_mosaic.setIconSize(QSize(13, 13))
+            self._btn_redact_fill = _opt_btn(
+                "一键无痕遮盖 · 自动采样周边底色覆盖敏感信息",
+                lambda: self.ov._run_auto_redact(mode="fill"))
+            self._btn_redact_fill.setText("无痕遮盖")
+            self._btn_redact_fill.setIcon(icons.lucide_icon("eraser", "#cbd5e1", 13, _dpr_pop, sw=2.0))
+            self._btn_redact_fill.setIconSize(QSize(13, 13))
+            self._btn_redact_fill.setStyleSheet(_sec_opt_qss)
+            self._btn_redact_custom = _opt_btn(
+                "自定义敏感词脱敏 · 手动输入要遮盖的关键词",
+                lambda: self.ov._prompt_custom_redact())
+            self._btn_redact_custom.setText("自定义词")
+            self._btn_redact_custom.setIcon(icons.lucide_icon("sliders", "#cbd5e1", 13, _dpr_pop, sw=2.0))
+            self._btn_redact_custom.setIconSize(QSize(13, 13))
+            self._btn_redact_custom.setStyleSheet(_sec_opt_qss)
+            self._opt_widgets["mosaic"] = (
+                self._btn_redact_mosaic, self._btn_redact_fill, self._btn_redact_custom)
         self.adjustSize()
 
     def set_tool(self, tool):
-        """辐条内容随工具：粗细/颜色区对聚光整区隐藏；选项区只亮当前工具的选项。"""
-        has_cs = tool != "high"
-        for w in self._cs_widgets:
-            w.setVisible(has_cs)
+        """辐条内容随工具：聚光隐粗细/颜色；马赛克保留粗细+自动脱敏、隐颜色；选项区只亮当前工具。"""
+        has_size = tool != "high"
+        has_color = tool not in ("high", "mosaic")
+        for _, b in self._size_dots:
+            b.setVisible(has_size)
+        self._color_sep.setVisible(has_size and has_color)
+        for b in self._swatches.values():
+            b.setVisible(has_color)
         opts = self._opt_widgets.get(tool, ())
         for t, btns in self._opt_widgets.items():
             for b in btns:
                 b.setVisible(t == tool)
-        show_sep = has_cs and bool(opts)
+        show_sep = (has_size or has_color) and bool(opts)
         self._opt_sep.setVisible(show_sep)
         # R143：固定间距项随区收放（QSpacerItem 无 setVisible，changeSize(0,0) 等效）
         for sp in self._cs_spacers:
-            sp.changeSize(4 if has_cs else 0, 1, QSizePolicy.Fixed, QSizePolicy.Fixed)
+            sp.changeSize(4 if (has_size and has_color) else 0, 1, QSizePolicy.Fixed, QSizePolicy.Fixed)
         for sp in self._opt_spacers:
             sp.changeSize(4 if show_sep else 0, 1, QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.sync()
@@ -1398,8 +1437,8 @@ class ShotOverlay(QWidget):
         tb.move(x, y)
         self._place_props_pop()                      # R131 工具条移位则浮窗跟移
 
-    # R134：辐条服务的工具集（select/mosaic 无属性不弹；high 弹形态选项、无粗细/颜色区）
-    _PROPS_TOOLS = ("rect", "ellipse", "arrow", "pen", "marker", "text", "num", "high")
+    # R134/R340：辐条服务的工具集（select 无属性不弹；mosaic 弹粗细+一键脱敏；high 弹形态选项、无粗细/颜色区）
+    _PROPS_TOOLS = ("rect", "ellipse", "arrow", "pen", "marker", "text", "num", "mosaic", "high")
 
     def _place_props_pop(self):
         """浮窗贴当前工具钮正下方（x 对钮中心钳屏）；工具条贴选区上方时浮窗仍向下展开。"""
@@ -1671,6 +1710,10 @@ class ShotOverlay(QWidget):
             for tx, ty, col in s["tiles"]:
                 p.setBrush(QColor(col))
                 p.drawRect(tx, ty, bs, bs)
+        elif k == "redact":
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(s.get("bg", "#ffffff")))
+            p.drawRoundedRect(QRectF(s["r"]), 4, 4)
 
     def _high_dim_rect(self):
         """压暗覆盖范围（逻辑坐标）：截图侧＝全屏覆盖层；长图侧覆写为整图。"""
@@ -2094,7 +2137,7 @@ class ShotOverlay(QWidget):
         k = s["kind"]
         if k == "text" and s.get("bg"):
             return _text_background_rect(s["r"], s["fs"])
-        if k in ("rect", "ellipse", "high", "text"):
+        if k in ("rect", "ellipse", "high", "text", "redact"):
             return QRect(s["r"])
         if k == "arrow":
             pts = [s["a"], s["b"]] + ([s["c"]] if s.get("c") is not None else [])   # R100：弯箭头包围盒并入控制点
@@ -2166,7 +2209,7 @@ class ShotOverlay(QWidget):
                 d = math.hypot((pos.x() - (r.left() + rx)) / rx, (pos.y() - (r.top() + ry)) / ry)
                 return d <= 1.0
             return QRect(s["r"]).contains(pos)
-        if k == "text":
+        if k in ("text", "redact"):
             return self._stamp_bbox(s).contains(pos)
         if k == "mosaic":
             bs = s["bs"]
@@ -2190,7 +2233,7 @@ class ShotOverlay(QWidget):
         """平移标注：返回新对象（拖动期间每次从快照重建，不原地累积）。"""
         s = self._clone_entry(s)
         k = s["kind"]
-        if k in ("rect", "ellipse", "high", "text"):
+        if k in ("rect", "ellipse", "high", "text", "redact"):
             s["r"] = s["r"].translated(d)
         elif k == "arrow":
             s["a"] = QPoint(s["a"].x() + d.x(), s["a"].y() + d.y())
@@ -2213,7 +2256,7 @@ class ShotOverlay(QWidget):
         """把标注从原包围盒 ob 映射到新包围盒 nb（返回新对象）。"""
         s = self._clone_entry(s)
         k = s["kind"]
-        if k in ("rect", "ellipse", "high"):
+        if k in ("rect", "ellipse", "high", "redact"):
             s["r"] = QRect(nb)
         elif k == "text":
             ratio = min(nb.width() / max(1, ob.width()), nb.height() / max(1, ob.height()))
@@ -2738,6 +2781,8 @@ class ShotOverlay(QWidget):
         self.tool_btns["select"].setToolTip("选择 · 点标注拖动/缩放，Del 或右键删除")
         self.tool_btns["text"].setToolTip("文字 · 点击落字直接输入，回车换行，点空白完成")
         self.tool_btns["num"].setToolTip("序号 · 点击落标，按住拖动，点 × 或右键删除（自动重排）")
+        self.tool_btns["mosaic"].setToolTip(
+            "马赛克 · 手动涂抹打码" if LITE else "马赛克 · 手动涂抹打码，选中后支持一键自动脱敏")
         for b in self.tool_btns.values():
             b._base_tip = b.toolTip()                      # R138：tooltip 快照——改键刷新防累积
         sep()
@@ -2753,7 +2798,8 @@ class ShotOverlay(QWidget):
             return b
 
         if not LITE:                                   # R107/R108 轻量版：OCR 钮裁（GIF/长截图钮保留）；R120 二维码识别随 cv2 退役
-            _act("ocr", "ocr", "提取 · 识别选区文字（Windows 离线 OCR）", self.do_ocr)
+            _act("ocr", "ocr", "提取文字 · 离线 OCR（支持高精度组件）", self.do_ocr)
+            _act(None, "table", "提取表格 · 识别为 Excel / Markdown 表格", self.do_ocr_table, lucide="table")
             _act(None, "rec", "录屏 · 以当前选区直接开始录制（MP4）", self.start_rec,
                  lucide="monitor-play")               # R131 截图态直通录屏（选区现成）
         _act("gif", "gif", "把选区录成 GIF 动图", self.start_gif)
@@ -3040,13 +3086,221 @@ class ShotOverlay(QWidget):
         self.hide()
         self.emit_done(pm, ocr=True)
 
-    def emit_done(self, pm, save_path=None, error=None, ocr=None, scan=None, pinned=False, beautify=False):
+    def do_ocr_table(self):
+        """R340：把当前选区送去结构化表格识别（Excel / Markdown）。"""
+        if not self.sel:
+            return
+        pm = self.composite_crop()
+        self.hide()
+        self.emit_done(pm, table=True)
+
+    def _mosaic_tiles_rect(self, rect):
+        """为指定逻辑矩形采样马赛克色块列表（复用当前马赛克块尺寸，生成可独立选中删除的矢量对象）。"""
+        bs, d, img = max(6, min(18, self._mosaic_bs())), self.k, self.base_img
+        iw, ih = img.width(), img.height()
+        tiles = []
+        x0 = (rect.left() // bs) * bs
+        y0 = (rect.top() // bs) * bs
+        for gx in range(x0, rect.right() + 1, bs):
+            for gy in range(y0, rect.bottom() + 1, bs):
+                sx = max(0, min(iw - 1, int((gx + bs * 0.5) * d)))
+                sy = max(0, min(ih - 1, int((gy + bs * 0.5) * d)))
+                tiles.append((gx, gy, img.pixelColor(sx, sy).name()))
+        return tiles, bs
+
+    def _prompt_custom_redact(self):
+        """R340：马赛克工具二级浮条触发的自定义敏感词脱敏弹窗（R339 双光学 Bento 卡片）。"""
+        if not self.sel or getattr(self, "_redact_busy", False):
+            return
+        from PySide6.QtWidgets import QCheckBox
+        import glass_ui as G
+        from widgets import CardDialog
+        cur_theme = C.load_settings().get("theme", "light")
+        gt = G.tokens(cur_theme)
+        is_dark = gt["is_dark"]
+        dlg = CardDialog("盾", "自定义脱敏词", "输入关键词自动打码", on_top=True, parent=self, theme=cur_theme)
+        dlg.setFixedWidth(440)
+
+        card_bg = "#1c1e24" if is_dark else "#ffffff"
+        card_bd = "rgba(255,255,255,14)" if is_dark else "rgba(58,80,138,24)"
+        card = QFrame(dlg.body)
+        card.setObjectName("redactCard")
+        card.setStyleSheet(
+            f"QFrame#redactCard{{background:{card_bg};border:1px solid {card_bd};border-radius:12px;}}"
+        )
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(14, 12, 14, 12)
+        cl.setSpacing(10)
+
+        tip_lbl = QLabel("多个关键词用逗号分隔，命中后自动生成可单独删改的遮盖块：", card)
+        tip_lbl.setWordWrap(True)
+        tip_lbl.setStyleSheet(f"color:{gt['tx2']};font-size:12px;background:transparent;border:none;")
+        cl.addWidget(tip_lbl)
+
+        ed = QLineEdit(card)
+        ed.setFixedHeight(34)
+        ed.setPlaceholderText("例如：张三, 内部项目, 13800138000")
+        ed.returnPressed.connect(dlg.accept)
+        cl.addWidget(ed)
+
+        chk_fill = QCheckBox("使用周边底色无痕遮盖（不勾选则打马赛克）", card)
+        chk_fill.setCursor(Qt.PointingHandCursor)
+        ind_bg = "#23252c" if is_dark else "#ffffff"
+        ind_bd = "rgba(255,255,255,34)" if is_dark else "rgba(58,80,138,48)"
+        chk_fill.setStyleSheet(
+            f"QCheckBox{{color:{gt['tx2']};font-size:12px;spacing:8px;background:transparent;}}"
+            f"QCheckBox::indicator{{width:16px;height:16px;border-radius:4px;border:1.5px solid {ind_bd};background:{ind_bg};}}"
+            f"QCheckBox::indicator:checked{{background:{gt['btn_primary']};border-color:{gt['btn_primary']};}}"
+        )
+        cl.addWidget(chk_fill)
+        dlg.content_lay.addWidget(card)
+
+        sec_bg = "#23262f" if is_dark else "#ffffff"
+        sec_hv = "#2d313e" if is_dark else "#eef3fc"
+        sec_bd = "rgba(255,255,255,16)" if is_dark else "rgba(58,80,138,28)"
+        brow = QHBoxLayout()
+        brow.setSpacing(8)
+        brow.addStretch()
+        bc = QPushButton("取消", dlg.body)
+        bc.setFixedHeight(32)
+        bc.setCursor(Qt.PointingHandCursor)
+        bc.setStyleSheet(
+            f"QPushButton{{background:{sec_bg};color:{gt['tx']};border:1px solid {sec_bd};border-radius:8px;"
+            f"padding:0 14px;font-size:12px;font-weight:500;}}"
+            f"QPushButton:hover{{background:{sec_hv};}}"
+        )
+        bc.clicked.connect(dlg.reject)
+        bo = QPushButton("开始脱敏", dlg.body)
+        bo.setObjectName("primary")
+        bo.setFixedHeight(32)
+        bo.setIcon(icons.lucide_icon("shield", "#ffffff", 14, sw=2.0))
+        bo.setIconSize(QSize(14, 14))
+        bo.setCursor(Qt.PointingHandCursor)
+        bo.setStyleSheet(
+            f"QPushButton{{background:{gt['btn_primary']};color:#ffffff;border:none;border-radius:8px;"
+            f"padding:0 15px;font-size:12px;font-weight:600;}}"
+            f"QPushButton:hover{{background:{gt['btn_primary_hover']};}}"
+        )
+        bo.clicked.connect(dlg.accept)
+        brow.addWidget(bc)
+        brow.addWidget(bo)
+        dlg.content_lay.addLayout(brow)
+        ed.setFocus()
+        if dlg.exec() != QDialog.Accepted or not ed.text().strip():
+            return
+        custom_words = [w.strip() for w in ed.text().replace("，", ",").split(",") if w.strip()]
+        if custom_words:
+            self._run_auto_redact(mode="fill" if chk_fill.isChecked() else "mosaic", custom_words=custom_words)
+
+    def do_auto_redact(self, mode="mosaic"):
+        """R340：选区敏感信息一键自动脱敏入口（已收口至马赛克工具二级浮条）。"""
+        self._run_auto_redact(mode=mode)
+
+    def _run_auto_redact(self, mode="mosaic", custom_words=None):
+        if not self.sel or getattr(self, "_redact_busy", False):
+            return
+        import tempfile, threading
+        from PIL import Image
+        import ocr_engine, ocr_redact
+        self._redact_busy = True
+        pm = self.composite_crop()
+        fd, tmp = tempfile.mkstemp(prefix="jj_redact_", suffix=".png")
+        os.close(fd)
+        if not pm.save(tmp, "PNG"):
+            self._redact_busy = False
+            return
+        sel_snap = QRect(self.sel)
+        dpr = float(self.k or 1.0)
+        holder = {"done": False, "hits": [], "err": "", "engine": ""}
+
+        def worker():
+            try:
+                res = ocr_engine.recognize_boxes(tmp, prefer_pro=True)
+                holder["engine"] = res.get("engine_label", "")
+                if not res.get("ok"):
+                    holder["err"] = res.get("error", "OCR 识别失败")
+                else:
+                    im = Image.open(tmp)
+                    cats = None if not custom_words else []
+                    holder["hits"] = ocr_redact.detect_sensitive_regions(res, im, categories=cats, custom_words=custom_words)
+            except Exception as e:
+                holder["err"] = str(e)
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                holder["done"] = True
+
+        threading.Thread(target=worker, daemon=True).start()
+        timer = QTimer(self)
+        timer.setInterval(70)
+
+        def on_poll():
+            if not holder["done"]:
+                return
+            timer.stop()
+            self._redact_busy = False
+            if not self.isVisible() or not self.sel:
+                return
+            hits = holder["hits"]
+            if not hits:
+                self._flash_redact_tip(holder["err"] or "未检测到敏感信息（可尝试安装高精度 OCR 组件或手动画马赛克）")
+                return
+            self.push_undo()
+            for h in hits:
+                rx, ry, rw, rh = h["rect"]
+                lr = QRect(
+                    sel_snap.left() + round(rx / dpr),
+                    sel_snap.top() + round(ry / dpr),
+                    max(8, round(rw / dpr)),
+                    max(8, round(rh / dpr)),
+                )
+                if mode == "fill":
+                    self.stamps.append({"kind": "redact", "r": lr, "bg": h.get("bg", "#ffffff"), "label": h.get("label", "")})
+                else:
+                    tiles, bs = self._mosaic_tiles_rect(lr)
+                    if tiles:
+                        self.stamps.append({"kind": "mosaic", "tiles": tiles, "bs": bs})
+            self.set_tool("select")
+            self._rerender_anno()
+            self._flash_redact_tip(f"已自动脱敏 {len(hits)} 处（点选可单独删除，Ctrl+Z 全部撤销）")
+
+        timer.timeout.connect(on_poll)
+        timer.start()
+        self._flash_redact_tip("正在扫描敏感信息…")
+
+    def _flash_redact_tip(self, text):
+        tip = getattr(self, "_redact_tip_lbl", None)
+        if tip is None:
+            tip = QLabel(self)
+            tip.setStyleSheet(
+                "QLabel{background:rgba(20,22,28,242);color:#f4f6fa;border:1px solid rgba(255,255,255,24);"
+                "border-radius:9px;padding:7px 14px;font-size:12px;font-weight:600;"
+                "font-family:'Segoe UI','Microsoft YaHei UI';}"
+            )
+            self._redact_tip_lbl = tip
+            self._redact_tip_t = QTimer(self)
+            self._redact_tip_t.setSingleShot(True)
+            self._redact_tip_t.timeout.connect(tip.hide)
+        tip.setText(text)
+        tip.adjustSize()
+        if self.sel:
+            tx = max(12, min(self.width() - tip.width() - 12, self.sel.center().x() - tip.width() // 2))
+            ty = max(12, self.sel.top() - tip.height() - 10)
+            tip.move(tx, ty)
+        tip.show()
+        tip.raise_()
+        self._redact_tip_t.start(2800)
+
+    def emit_done(self, pm, save_path=None, error=None, ocr=None, scan=None, pinned=False, beautify=False, table=False):
         document = None
-        if self.sel and not (self.ocr if ocr is None else ocr) and not (self.scan if scan is None else scan):
+        if self.sel and not (self.ocr if ocr is None else ocr) and not (self.scan if scan is None else scan) and not table:
             from screenshot_history import from_overlay
             document = from_overlay(self)
         self.finished.emit({"pixmap": pm, "path": save_path,
                             "ocr": self.ocr if ocr is None else ocr,
+                            "table": bool(table),
                             "scan": self.scan if scan is None else scan,
                             "error": error, "pinned": pinned, "document": document, "beautify": beautify})
         self._really_close()
@@ -3086,8 +3340,66 @@ class ShotOverlay(QWidget):
         ev.accept()
 
 
+class _GhostReleaseBar(QWidget):
+    """钉图鼠标穿透态的极简曜石玻璃恢复胶囊（贴屏幕右上角，单点解除穿透防失控）。"""
+
+    def __init__(self, pin_win, screen):
+        super().__init__(None)
+        from PySide6.QtWidgets import QGraphicsDropShadowEffect
+        self._pin = pin_win
+        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(8, 8, 8, 8)
+        capsule = QFrame(self)
+        capsule.setObjectName("ghostCapsule")
+        capsule.setStyleSheet(
+            "QFrame#ghostCapsule{background:rgba(20,22,28,242);border:1px solid rgba(255,255,255,26);"
+            "border-radius:18px;}"
+        )
+        sh = QGraphicsDropShadowEffect(capsule)
+        sh.setBlurRadius(20)
+        sh.setOffset(0, 4)
+        sh.setColor(QColor(0, 0, 0, 120))
+        capsule.setGraphicsEffect(sh)
+        cl = QHBoxLayout(capsule)
+        cl.setContentsMargins(12, 6, 7, 6)
+        cl.setSpacing(8)
+        ic = QLabel(capsule)
+        ic.setPixmap(icons.lucide("eye-off", "#60a5fa", 15, sw=2.1))
+        ic.setStyleSheet("background:transparent;border:none;")
+        cl.addWidget(ic)
+        lbl = QLabel("钉图穿透中", capsule)
+        lbl.setStyleSheet(
+            "color:#e2e8f0;font-size:12px;font-weight:600;background:transparent;border:none;"
+            "font-family:'Segoe UI','Microsoft YaHei UI';"
+        )
+        cl.addWidget(lbl)
+        btn = QPushButton("恢复交互", capsule)
+        btn.setFixedHeight(24)
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setStyleSheet(
+            "QPushButton{background:#2563eb;color:#ffffff;border:none;border-radius:12px;"
+            "padding:0 12px;font-size:11.5px;font-weight:600;font-family:'Segoe UI','Microsoft YaHei UI';}"
+            "QPushButton:hover{background:#3b82f6;}"
+        )
+        btn.clicked.connect(self._release)
+        cl.addWidget(btn)
+        root.addWidget(capsule)
+        self.adjustSize()
+        scr = screen or QGuiApplication.primaryScreen()
+        if scr is not None:
+            g = scr.availableGeometry()
+            self.move(g.right() - self.width() - 10, g.top() + 10)
+        self.show()
+
+    def _release(self):
+        if self._pin is not None:
+            self._pin.set_click_through(False)
+
+
 class PinnedWindow(QWidget):
-    """钉图：置顶悬浮窗，拖拽移动，边缘等比缩放，双击关闭。"""
+    """钉图 2.0：置顶悬浮窗，滚轮调透明度、鼠标穿透幽灵叠图、差值像素找茬、右键一键提字/提表。"""
     EDGE = 7
     _EDGE_CURSORS = {1: Qt.SizeHorCursor, 2: Qt.SizeHorCursor,
                      4: Qt.SizeVerCursor, 8: Qt.SizeVerCursor,
@@ -3103,9 +3415,6 @@ class PinnedWindow(QWidget):
             screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         if screen is not None:
             self.setScreen(screen)
-        # Source pixels already carry the capture DPR. Divide exactly once;
-        # a primary-screen HWND followed by adjustSize() can initially use
-        # the wrong scale on a secondary screen with a different DPI.
         image_size = self.pm.deviceIndependentSize().toSize()
         self.resize(max(1, image_size.width()) + 2, max(1, image_size.height()) + 2)
         if screen is not None:
@@ -3114,24 +3423,184 @@ class PinnedWindow(QWidget):
                 point = bounds.center() - self.rect().center()
             else:
                 point = QPoint(position) - QPoint(1, 1)
-            # Keep the origin on the selected display without shrinking the image.
             point.setX(max(bounds.left(), min(point.x(), bounds.right() - self.width() + 1)))
             point.setY(max(bounds.top(), min(point.y(), bounds.bottom() - self.height() + 1)))
             self.move(point)
         self._drag = None
         self._resize_drag = None
         self._edge_cursor = None
+        self._opacity = 1.0
+        self._diff_mode = False
+        self._diff_pm = None
+        self._click_through = False
+        self._ghost_bar = None
+        self._badge_text = ""
+        self._badge_timer = QTimer(self)
+        self._badge_timer.setSingleShot(True)
+        self._badge_timer.timeout.connect(self._clear_badge)
         self.setMouseTracking(True)
         C.prepare_capture_window(self)
         self.show()
 
+    def _flash_badge(self, text, ms=1300):
+        self._badge_text = text
+        self._badge_timer.start(ms)
+        self.update()
+
+    def _clear_badge(self):
+        self._badge_text = ""
+        self.update()
+
+    def set_pin_opacity(self, value):
+        self._opacity = max(0.15, min(1.0, round(float(value), 2)))
+        self.setWindowOpacity(self._opacity)
+        self._flash_badge(f"透明度 {int(round(self._opacity * 100))}%")
+
+    def set_click_through(self, enabled):
+        enabled = bool(enabled)
+        if enabled == self._click_through:
+            return
+        self._click_through = enabled
+        if os.name == "nt":
+            try:
+                import ctypes
+                hwnd = int(self.winId())
+                GWL_EXSTYLE = -20
+                WS_EX_TRANSPARENT = 0x00000020
+                WS_EX_LAYERED = 0x00080000
+                user32 = ctypes.windll.user32
+                style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+                if enabled:
+                    user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_TRANSPARENT | WS_EX_LAYERED)
+                else:
+                    user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style & ~WS_EX_TRANSPARENT)
+            except Exception:
+                pass
+        if enabled:
+            if self._opacity > 0.85:
+                self.set_pin_opacity(0.55)
+            if self._ghost_bar is None:
+                self._ghost_bar = _GhostReleaseBar(self, self.screen())
+            self._flash_badge("鼠标穿透已开启", 1500)
+        else:
+            if self._ghost_bar is not None:
+                self._ghost_bar.close()
+                self._ghost_bar.deleteLater()
+                self._ghost_bar = None
+            self._flash_badge("已恢复交互", 1200)
+
+    def refresh_diff_overlay(self):
+        """抓取钉图正下方屏幕并与钉图做逐像素差值反色：一致处变黑，偏移处高亮发光。"""
+        if not self._diff_mode:
+            self._diff_pm = None
+            self.update()
+            return
+        try:
+            import numpy as np
+            scr = self.screen() or QGuiApplication.primaryScreen()
+            if scr is None:
+                return
+            geom = self.geometry()
+            inner = QRect(geom.x() + 1, geom.y() + 1, max(1, geom.width() - 2), max(1, geom.height() - 2))
+            prev_op = self.windowOpacity()
+            self.setWindowOpacity(0.0)
+            QApplication.processEvents()
+            sg = scr.geometry()
+            under_pm = scr.grabWindow(0, inner.x() - sg.x(), inner.y() - sg.y(), inner.width(), inner.height())
+            self.setWindowOpacity(prev_op)
+            if under_pm.isNull():
+                return
+            under_img = under_pm.toImage().convertToFormat(QImage.Format_RGBA8888)
+            pin_img = self.pm.toImage().scaled(
+                under_img.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation
+            ).convertToFormat(QImage.Format_RGBA8888)
+            w, h = under_img.width(), under_img.height()
+            a = np.frombuffer(under_img.constBits(), dtype=np.uint8).reshape(h, w, 4)[:, :, :3].astype(np.int16)
+            b = np.frombuffer(pin_img.constBits(), dtype=np.uint8).reshape(h, w, 4)[:, :, :3].astype(np.int16)
+            diff = np.clip(np.abs(a - b) * 2.4, 0, 255).astype(np.uint8)
+            # 差异像素着色偏高亮青白，更易一眼发现 1~2px 偏差
+            rgba = np.empty((h, w, 4), dtype=np.uint8)
+            rgba[:, :, :3] = diff
+            rgba[:, :, 3] = 255
+            qimg = QImage(rgba.data, w, h, w * 4, QImage.Format_RGBA8888).copy()
+            qimg.setDevicePixelRatio(under_pm.devicePixelRatio() or 1.0)
+            self._diff_pm = QPixmap.fromImage(qimg)
+            self.update()
+        except Exception:
+            self._diff_pm = None
+            self.update()
+
+    def toggle_diff_mode(self, enabled):
+        self._diff_mode = bool(enabled)
+        if self._diff_mode:
+            self._flash_badge("差值找茬模式（黑=对齐，亮=偏移）", 2000)
+            QTimer.singleShot(30, self.refresh_diff_overlay)
+        else:
+            self._diff_pm = None
+            self._flash_badge("已退出差值模式", 1200)
+            self.update()
+
+    def _run_pin_ocr(self, as_table=False):
+        import tempfile, threading
+        import ocr_engine, ocr_table
+        fd, tmp = tempfile.mkstemp(prefix="jj_pin_", suffix=".png")
+        os.close(fd)
+        if not self.pm.save(tmp, "PNG"):
+            return
+        self._flash_badge("正在识别表格…" if as_table else "正在提取文字…", 3000)
+        holder = {"done": False, "res": None}
+
+        def work():
+            try:
+                holder["res"] = ocr_engine.recognize_boxes(tmp, prefer_pro=True)
+            except Exception as e:
+                holder["res"] = {"ok": False, "error": str(e)}
+            finally:
+                holder["done"] = True
+
+        threading.Thread(target=work, daemon=True).start()
+        t = QTimer(self)
+        t.setInterval(80)
+
+        def poll():
+            if not holder["done"]:
+                return
+            t.stop()
+            res = holder["res"] or {}
+            cur_theme = C.load_settings().get("theme", "light")
+            if as_table:
+                try:
+                    from PIL import Image
+                    grid = ocr_table.extract_table_grid(res, Image.open(tmp)) if res.get("ok") else []
+                    if grid:
+                        ocr_table.show_table_preview_dialog(grid, engine_label=res.get("engine_label", ""), parent=self, theme=cur_theme)
+                    else:
+                        self._flash_badge("未识别到表格内容", 1800)
+                finally:
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+            else:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                if res.get("ok") and res.get("text"):
+                    QGuiApplication.clipboard().setText(res["text"])
+                    self._flash_badge(f"已复制 {len(res['text'])} 字到剪贴板", 1800)
+                else:
+                    self._flash_badge("识别失败或无文字", 1800)
+
+        t.timeout.connect(poll)
+        t.start()
+
     def paintEvent(self, ev):
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor("#111111"))
-        natural = self.pm.deviceIndependentSize()
-        if not self.pm.isNull():
-            # Always paint from the original; repeated resizing must not
-            # accumulate blur or allocate another full-size image cache.
+        src_pm = self._diff_pm if (self._diff_mode and self._diff_pm is not None and not self._diff_pm.isNull()) else self.pm
+        natural = src_pm.deviceIndependentSize()
+        if not src_pm.isNull() and natural.width() > 0 and natural.height() > 0:
             scale = min(max(1, self.width() - 2) / natural.width(),
                         max(1, self.height() - 2) / natural.height())
             painter.save()
@@ -3139,13 +3608,90 @@ class PinnedWindow(QWidget):
             painter.translate((self.width() - natural.width() * scale) / 2,
                               (self.height() - natural.height() * scale) / 2)
             painter.scale(scale, scale)
-            painter.drawPixmap(0, 0, self.pm)
+            painter.drawPixmap(0, 0, src_pm)
             painter.restore()
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setBrush(Qt.NoBrush)
-        painter.setPen(QPen(QColor(255, 255, 255, 60), 1))
+        border_col = QColor("#38bdf8") if self._diff_mode else QColor(255, 255, 255, 65)
+        painter.setPen(QPen(border_col, 1.5 if self._diff_mode else 1))
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 4, 4)
+        if self._badge_text:
+            f = QFont("Microsoft YaHei UI", 9, QFont.DemiBold)
+            painter.setFont(f)
+            fm = QFontMetrics(f)
+            tw = fm.horizontalAdvance(self._badge_text)
+            bw, bh = tw + 20, fm.height() + 10
+            br = QRectF(8, 8, bw, bh)
+            painter.setPen(QPen(QColor(255, 255, 255, 26), 1.0))
+            painter.setBrush(QColor(20, 22, 28, 236))
+            painter.drawRoundedRect(br, 8, 8)
+            painter.setPen(QColor("#f4f6fa"))
+            painter.drawText(br, Qt.AlignCenter, self._badge_text)
         painter.end()
+
+    def wheelEvent(self, ev):
+        delta = ev.angleDelta().y()
+        if delta != 0:
+            step = 0.05 if delta > 0 else -0.05
+            self.set_pin_opacity(self._opacity + step)
+            ev.accept()
+
+    def contextMenuEvent(self, ev):
+        import glass_ui as G
+        cur_theme = C.load_settings().get("theme", "light")
+        gt = G.tokens(cur_theme)
+        is_dark = gt["is_dark"]
+        m_bg = "#1c1e24" if is_dark else "#ffffff"
+        m_bd = "rgba(255,255,255,20)" if is_dark else "rgba(15,23,42,20)"
+        m_hv = "rgba(59,130,246,40)" if is_dark else "rgba(37,99,235,20)"
+        menu_qss = (
+            f"QMenu{{background:{m_bg};color:{gt['tx']};border:1px solid {m_bd};border-radius:9px;padding:5px;"
+            f"font-family:'Segoe UI','Microsoft YaHei UI';font-size:12px;}}"
+            f"QMenu::item{{padding:6px 18px 6px 10px;border-radius:6px;}}"
+            f"QMenu::item:selected{{background:{m_hv};color:{gt['tx']};}}"
+            f"QMenu::item:checked{{color:{gt['accent']};font-weight:600;}}"
+            f"QMenu::separator{{height:1px;background:{gt['div_css']};margin:4px 8px;}}"
+        )
+        ic_col = gt["tx2"]
+        m = QMenu(self)
+        m.setStyleSheet(menu_qss)
+        op_menu = m.addMenu(icons.lucide_icon("layers", ic_col, 14, sw=2.0),
+                            f"透明度（{int(round(self._opacity * 100))}% · 滚轮可调）")
+        op_menu.setStyleSheet(menu_qss)
+        for pct in (100, 80, 60, 45, 30):
+            act = op_menu.addAction(f"{pct}%")
+            act.setCheckable(True)
+            act.setChecked(abs(self._opacity * 100 - pct) < 4)
+            act.triggered.connect(lambda _=False, v=pct / 100.0: self.set_pin_opacity(v))
+        act_diff = m.addAction(
+            icons.lucide_icon("check" if self._diff_mode else "eye",
+                              gt["accent"] if self._diff_mode else ic_col, 14, sw=2.1),
+            "退出差值找茬模式" if self._diff_mode else "差值找茬模式（叠加像素比对）",
+        )
+        act_diff.triggered.connect(self.toggle_diff_mode)
+        if self._diff_mode:
+            m.addAction(icons.lucide_icon("refresh-cw", ic_col, 14, sw=2.0), "刷新差值比对", self.refresh_diff_overlay)
+        act_ghost = m.addAction(icons.lucide_icon("eye-off", ic_col, 14, sw=2.0), "鼠标穿透（幽灵叠图）")
+        act_ghost.triggered.connect(lambda: self.set_click_through(True))
+        m.addSeparator()
+        if not LITE:
+            m.addAction(icons.lucide_icon("scan-text", ic_col, 14, sw=2.0), "提取文字（离线 OCR）",
+                        lambda: self._run_pin_ocr(as_table=False))
+            m.addAction(icons.lucide_icon("table", ic_col, 14, sw=2.0), "提取为 Excel 表格",
+                        lambda: self._run_pin_ocr(as_table=True))
+            m.addSeparator()
+        m.addAction(icons.lucide_icon("maximize-2", ic_col, 14, sw=2.0), "还原 1:1 原始尺寸", self._reset_size)
+        m.addAction(icons.lucide_icon("copy", ic_col, 14, sw=2.0), "复制图片",
+                    lambda: (C.copy_image_to_clipboard(self.pm.toImage()), self._flash_badge("已复制到剪贴板")))
+        m.addAction(icons.lucide_icon("x", "#f87171" if is_dark else "#dc2626", 14, sw=2.0), "关闭钉图（双击）", self.close)
+        m.exec(ev.globalPos())
+
+    def _reset_size(self):
+        sz = self.pm.deviceIndependentSize().toSize()
+        self.resize(max(1, sz.width()) + 2, max(1, sz.height()) + 2)
+        self._flash_badge("已还原 1:1 尺寸")
+        if self._diff_mode:
+            QTimer.singleShot(30, self.refresh_diff_overlay)
 
     def _resize_edge(self, point):
         if not self.rect().contains(point):
@@ -3165,7 +3711,7 @@ class PinnedWindow(QWidget):
     def _set_edge_cursor(self, direction):
         cursor = self._EDGE_CURSORS.get(direction)
         if cursor == self._edge_cursor:
-            return  # setCursor can itself generate a mouse move on Windows.
+            return
         self._edge_cursor = cursor
         if cursor is None:
             self.unsetCursor()
@@ -3182,7 +3728,6 @@ class PinnedWindow(QWidget):
         requested_w = width + (-delta.x() if direction & 1 else delta.x())
         requested_h = height + (-delta.y() if direction & 4 else delta.y())
         if horizontal and vertical:
-            # Project a corner drag onto the image's aspect-ratio diagonal.
             scale = (nw * requested_w + nh * requested_h) / (nw * nw + nh * nh)
         elif horizontal:
             scale = requested_w / nw
@@ -3230,9 +3775,12 @@ class PinnedWindow(QWidget):
 
     def mouseReleaseEvent(self, ev):
         if ev.button() == Qt.LeftButton:
+            moved = self._drag is not None or self._resize_drag is not None
             self._drag = None
             self._resize_drag = None
             self._set_edge_cursor(self._resize_edge(self.mapFromGlobal(ev.globalPosition().toPoint())))
+            if moved and self._diff_mode:
+                QTimer.singleShot(20, self.refresh_diff_overlay)
 
     def leaveEvent(self, ev):
         if self._drag is None and self._resize_drag is None:
@@ -3242,7 +3790,12 @@ class PinnedWindow(QWidget):
     def mouseDoubleClickEvent(self, ev):
         self.close()
 
-
+    def closeEvent(self, ev):
+        if self._ghost_bar is not None:
+            self._ghost_bar.close()
+            self._ghost_bar.deleteLater()
+            self._ghost_bar = None
+        super().closeEvent(ev)
 # ---------------- 录制中的选区实时框（GIF / 录屏共用） ----------------
 # 两层窗口：压暗层全屏覆盖但完全穿透输入（纯视觉），边框条只包住选区外沿
 # （mask 镂空中心，点击穿透到下层应用）；所有可见像素都在选区外，不会录进画面。

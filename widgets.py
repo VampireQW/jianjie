@@ -1067,7 +1067,8 @@ class CardDialog(QDialog):
                    "位": ("toast-position", "#2563eb"), "键": ("keyboard", "#6366f1"),
                    "码": ("qr-code", "#0891b2"), "存": ("folder", "#2563eb"),
                    "投": ("airplay", "#4f46e5"), "剪": ("film", "#ea580c"),
-                   "文": ("scan-text", "#d97706"), "历": ("history", "#6366f1")}
+                   "文": ("scan-text", "#d97706"), "历": ("history", "#6366f1"),
+                   "表": ("table", "#059669"), "盾": ("shield", "#2563eb")}
         _ic_spec = _ic_map.get(self._glyph)
         if _ic_spec:
             _bc = QColor(_ic_spec[1])
@@ -1403,6 +1404,49 @@ class AppSettingsDialog(CardDialog):
         row.addWidget(self.glass_button)
         general.addLayout(row)
 
+        from jj_variant import LITE as _JJ_LITE
+        self._ocr_pill = None
+        self._ocr_installed = False
+        if not _JJ_LITE:
+            ocr_row = QHBoxLayout()
+            ocr_row.setSpacing(12)
+            otxt = QVBoxLayout()
+            otxt.setSpacing(3)
+            otitle_row = QHBoxLayout()
+            otitle_row.setContentsMargins(0, 0, 0, 0)
+            otitle_row.setSpacing(8)
+            otitle_row.addWidget(QLabel("高精度离线 OCR 组件（PP-OCRv4）", frame))
+            self._ocr_pill = QLabel(frame)
+            otitle_row.addWidget(self._ocr_pill)
+            otitle_row.addStretch(1)
+            otxt.addLayout(otitle_row)
+            try:
+                import ocr_engine as _oe
+                _ost = _oe.pro_status()
+                self._ocr_installed = bool(_ost["installed"])
+                _odesc_txt = "本地离线提字 / 自动脱敏 / 表格提取已启用" if self._ocr_installed else "按需安装本地离线组件，提升小字、小数点与表格精度"
+            except Exception:
+                _odesc_txt = "按需安装本地离线高精度 OCR 组件"
+            self._ocr_status_lbl = QLabel(_odesc_txt, frame)
+            self._ocr_status_lbl.setWordWrap(True)
+            self._muted_labels.append(self._ocr_status_lbl)
+            otxt.addWidget(self._ocr_status_lbl)
+            ocr_row.addLayout(otxt, 1)
+            self.ocr_pack_btn = QPushButton("管理组件", frame)
+            self.ocr_pack_btn.setAutoDefault(False)
+            self.ocr_pack_btn.setMinimumWidth(92)
+            self.ocr_pack_btn.setCursor(Qt.PointingHandCursor)
+            def _open_ocr_mgr():
+                import ocr_engine as _oe
+                _oe.open_component_manager(self, theme=self._theme)
+                _st = _oe.pro_status()
+                self._ocr_installed = bool(_st["installed"])
+                self._ocr_status_lbl.setText("本地离线提字 / 自动脱敏 / 表格提取已启用" if self._ocr_installed else "未安装高精度组件，当前使用 Windows 基础 OCR")
+                self._sync_ocr_pill_style()
+            self.ocr_pack_btn.clicked.connect(_open_ocr_mgr)
+            ocr_row.addWidget(self.ocr_pack_btn, 0, Qt.AlignVCenter)
+            general.addLayout(ocr_row)
+
         frame, positions = section("Toast 提示位置")
         pos_row = QHBoxLayout()
         pos_row.setSpacing(8)
@@ -1452,6 +1496,42 @@ class AppSettingsDialog(CardDialog):
         self._muted_labels.append(detail)
         cursors.addWidget(detail)
         self.set_cursor(settings.get("shot_cursor", "crosshair"))
+
+        frame, about_group = section("关于与许可")
+        notice_row = QHBoxLayout()
+        notice_row.setSpacing(12)
+        ntxt = QVBoxLayout()
+        ntxt.setSpacing(2)
+        ntxt.addWidget(QLabel("开源许可与第三方声明", frame))
+        ndesc = QLabel(
+            f"当前版本 v{C.APP_VERSION} · 查看 PySide6 / NumPy / Pillow / UxPlay / OCR 等组件许可说明",
+            frame,
+        )
+        ndesc.setWordWrap(True)
+        self._muted_labels.append(ndesc)
+        ntxt.addWidget(ndesc)
+        notice_row.addLayout(ntxt, 1)
+        self.notices_btn = QPushButton("查看声明", frame)
+        self.notices_btn.setAutoDefault(False)
+        self.notices_btn.setMinimumWidth(92)
+        self.notices_btn.setCursor(Qt.PointingHandCursor)
+        self._notices_dialog = None
+
+        def _open_notices():
+            dlg = self._notices_dialog
+            if dlg is None:
+                dlg = ThirdPartyNoticesDialog(parent=self, theme=self._theme)
+                self._notices_dialog = dlg
+            else:
+                dlg.apply_theme(self._theme)
+            dlg.show()
+            dlg.raise_()
+            dlg.activateWindow()
+
+        self.notices_btn.clicked.connect(_open_notices)
+        notice_row.addWidget(self.notices_btn, 0, Qt.AlignVCenter)
+        about_group.addLayout(notice_row)
+
         layout.addStretch()
 
         self.info = QLabel("更改后自动保存，下次启动继续使用。", self.body)
@@ -1501,6 +1581,26 @@ class AppSettingsDialog(CardDialog):
             btn.setIcon(icons.lucide_icon(ic, col, 18, sw=1.9))
         if getattr(self, "nudge_controls", None) is not None:
             self.nudge_controls.apply_theme(self._theme)
+        if getattr(self, "_notices_dialog", None) is not None:
+            self._notices_dialog.apply_theme(self._theme)
+        self._sync_ocr_pill_style()
+
+    def _sync_ocr_pill_style(self):
+        pill = getattr(self, "_ocr_pill", None)
+        if pill is None:
+            return
+        is_dark = (self._theme == "dark")
+        on = bool(getattr(self, "_ocr_installed", False))
+        pill.setText("已启用" if on else "未安装")
+        if is_dark:
+            fg = "#86efac" if on else "#9aa3b2"
+            bg = "rgba(34,197,94,28)" if on else "rgba(255,255,255,10)"
+        else:
+            fg = "#15803d" if on else "#64748b"
+            bg = "#dcfce7" if on else "#eef2f8"
+        pill.setStyleSheet(
+            f"color:{fg};background:{bg};border-radius:6px;font-size:11px;font-weight:600;padding:2px 8px;"
+        )
 
     def set_corner(self, corner):
         self.position_buttons.get(corner, self.position_buttons["bottom_right"]).setChecked(True)
@@ -1525,6 +1625,132 @@ class AppSettingsDialog(CardDialog):
     def focus_nudges(self):
         if self.nudge_controls is not None:
             QTimer.singleShot(0, lambda: self.settings_scroll.ensureWidgetVisible(self.nudge_section))
+
+
+def load_third_party_notices():
+    """查找并读取随包或源码目录中的 THIRD_PARTY_NOTICES.md，返回 (路径, 文本内容)。"""
+    import sys
+    candidates = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(os.path.join(meipass, "THIRD_PARTY_NOTICES.md"))
+    try:
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        candidates.append(os.path.join(exe_dir, "THIRD_PARTY_NOTICES.md"))
+    except Exception:
+        pass
+    candidates.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "THIRD_PARTY_NOTICES.md"))
+    seen = set()
+    for path in candidates:
+        norm = os.path.normcase(os.path.abspath(path))
+        if norm in seen:
+            continue
+        seen.add(norm)
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    return path, fh.read()
+            except OSError:
+                continue
+    return "", "未找到 THIRD_PARTY_NOTICES.md 声明文件。请确认应用安装目录完整。"
+
+
+class ThirdPartyNoticesDialog(CardDialog):
+    """第三方开源组件与许可声明只读查看器（支持关键词定位、复制与深浅双主题）。"""
+
+    def __init__(self, parent=None, theme="light"):
+        super().__init__("盾", "开源许可与第三方声明", f"{C.APP_NAME} v{C.APP_VERSION}",
+                         on_top=True, parent=parent, theme=theme)
+        self.setMinimumSize(540, 420)
+        self.resize(680, 560)
+        self._notice_path, self._notice_text = load_third_party_notices()
+
+        top_bar = QHBoxLayout()
+        top_bar.setSpacing(8)
+        self._search_edit = QLineEdit(self.body)
+        self._search_edit.setPlaceholderText("搜索组件或协议关键字（如 PySide6、LGPL、UxPlay、NumPy、RapidOCR）…")
+        self._search_edit.setClearButtonEnabled(True)
+        self._search_edit.returnPressed.connect(self._find_next)
+        top_bar.addWidget(self._search_edit, 1)
+        self._find_btn = QPushButton("查找下一处", self.body)
+        self._find_btn.setAutoDefault(False)
+        self._find_btn.setCursor(Qt.PointingHandCursor)
+        self._find_btn.clicked.connect(self._find_next)
+        top_bar.addWidget(self._find_btn)
+        self.content_lay.addLayout(top_bar)
+
+        self._viewer = QPlainTextEdit(self.body)
+        self._viewer.setObjectName("noticeViewer")
+        self._viewer.setReadOnly(True)
+        self._viewer.setLineWrapMode(QPlainTextEdit.WidgetWidth)
+        self._viewer.setPlainText(self._notice_text)
+        self.content_lay.addWidget(self._viewer, 1)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        src_hint = "随包内嵌声明文件" if self._notice_path else "声明文件缺失"
+        if self._notice_path:
+            kb = max(1, round(len(self._notice_text.encode("utf-8")) / 1024))
+            src_hint = f"{os.path.basename(self._notice_path)} · {kb} KB"
+        self._meta_lbl = QLabel(src_hint, self.body)
+        footer.addWidget(self._meta_lbl, 1)
+
+        self._copy_btn = QPushButton("复制全文", self.body)
+        self._copy_btn.setAutoDefault(False)
+        self._copy_btn.setCursor(Qt.PointingHandCursor)
+        self._copy_btn.clicked.connect(self._copy_all)
+        footer.addWidget(self._copy_btn)
+
+        close_btn = QPushButton("关闭", self.body)
+        close_btn.setObjectName("primary")
+        close_btn.setAutoDefault(False)
+        close_btn.setCursor(Qt.PointingHandCursor)
+        close_btn.clicked.connect(self.accept)
+        footer.addWidget(close_btn)
+        self.content_lay.addLayout(footer)
+        self.apply_theme(self._theme)
+
+    def _find_next(self):
+        kw = self._search_edit.text().strip()
+        if not kw:
+            return
+        if not self._viewer.find(kw):
+            cur = self._viewer.textCursor()
+            cur.movePosition(QTextCursor.Start)
+            self._viewer.setTextCursor(cur)
+            if not self._viewer.find(kw):
+                self._meta_lbl.setText(f"未找到“{kw}”")
+                return
+        self._viewer.centerCursor()
+        self._meta_lbl.setText(f"已定位“{kw}”")
+
+    def _copy_all(self):
+        cb = QGuiApplication.clipboard()
+        if cb is not None:
+            cb.setText(self._notice_text)
+            self._meta_lbl.setText("已复制完整声明到剪贴板")
+
+    def apply_theme(self, theme="light"):
+        super().apply_theme(theme)
+        t = G.tokens(self._theme)
+        self.setStyleSheet(self._card_base_qss + f"""
+        QPlainTextEdit#noticeViewer {{
+          background:{t['group_bg_css']};
+          border:1px solid {t['group_border_css']};
+          border-radius:10px;
+          color:{t['tx']};
+          padding:10px 12px;
+          font-size:12px;
+          font-family:'Cascadia Mono','Consolas','Microsoft YaHei UI',monospace;
+          selection-background-color:rgba(37,99,235,110);
+        }}
+        QScrollBar:vertical {{background:transparent;width:6px;margin:4px 0;}}
+        QScrollBar::handle:vertical {{background:{t['scroll_handle']};border-radius:3px;min-height:28px;}}
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{height:0;}}
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{background:transparent;}}
+        """)
+        if getattr(self, "_meta_lbl", None) is not None:
+            self._meta_lbl.setStyleSheet(f"color:{t['tx3']};font-size:11px;background:transparent;")
 
 
 _PHONE_QR_SIDE = 128
@@ -2701,27 +2927,90 @@ CLIP_QSS = build_clip_qss("dark")
 
 
 class ClipHistoryWindow(QWidget):
-    """与控制器共享同一 history list（条目：{"t":"img","v":…,"at":时间戳}），
-    删除/追加实时同步；R156 方卡网格流式排列；R332 浅/暗光学双主题同步。"""
+    """剪贴板历史 2.0：图片网格 + 文本/常用片段置顶 + 关键词秒搜 + Shift+Enter 纯文本粘贴 + 隐私应用过滤。"""
 
     CARD = 148                               # 自适应卡片最小边长
     MAX_CARD = 192                           # 少量记录不放大到占满整行
     GAP = 6                                  # 卡片横纵间距（R178 收紧 10→6）
 
     def __init__(self, history, on_pin=None, on_edit_text=None, on_edit_img=None,
-                 on_delete=None, on_send=None, theme="dark"):
+                 on_delete=None, on_send=None, theme="dark",
+                 text_store=None, on_toggle_pause=None, is_paused=False):
         super().__init__(None)
         self._theme = "light" if theme == "light" else "dark"
         self.setWindowTitle(f"{C.APP_NAME} · 剪贴板历史")
-        self.resize(560, 520)
-        bl, self.cnt, = _plugin_shell(self, "剪贴板历史", theme=self._theme)
+        self.resize(600, 560)
+        bl, self.cnt = _plugin_shell(self, "剪贴板历史", theme=self._theme)
         self.history = history
+        self.text_store = text_store
+        self.on_toggle_pause = on_toggle_pause
+        self._paused = bool(is_paused)
         self.on_pin = on_pin
         self.on_edit_text = on_edit_text
         self.on_edit_img = on_edit_img
         self.on_delete = on_delete
         self.on_send = on_send
         self.rows = []
+        self._mode = "img"
+
+        # 顶部控制栏：R339 分段轨道切页（图片 / 文本与常用）+ 搜索框 + 隐私监听状态 + 清空未置顶
+        top_bar = QHBoxLayout()
+        top_bar.setSpacing(8)
+        self._tab_track = QFrame(self)
+        self._tab_track.setObjectName("clipTabTrack")
+        tl = QHBoxLayout(self._tab_track)
+        tl.setContentsMargins(3, 3, 3, 3)
+        tl.setSpacing(3)
+        self.btn_tab_img = QPushButton("图片", self._tab_track)
+        self.btn_tab_img.setObjectName("clipSegTab")
+        self.btn_tab_img.setCheckable(True)
+        self.btn_tab_img.setFixedHeight(26)
+        self.btn_tab_img.setIconSize(QSize(13, 13))
+        self.btn_tab_img.setCursor(Qt.PointingHandCursor)
+        self.btn_tab_img.clicked.connect(lambda: self._switch_mode("img"))
+        self.btn_tab_text = QPushButton("文本与常用", self._tab_track)
+        self.btn_tab_text.setObjectName("clipSegTab")
+        self.btn_tab_text.setCheckable(True)
+        self.btn_tab_text.setFixedHeight(26)
+        self.btn_tab_text.setIconSize(QSize(13, 13))
+        self.btn_tab_text.setCursor(Qt.PointingHandCursor)
+        self.btn_tab_text.clicked.connect(lambda: self._switch_mode("text"))
+        tl.addWidget(self.btn_tab_img)
+        tl.addWidget(self.btn_tab_text)
+        top_bar.addWidget(self._tab_track)
+
+        self.search_edit = QLineEdit(self)
+        self.search_edit.setFixedHeight(32)
+        self.search_edit.setPlaceholderText("搜索文本片段…")
+        self.search_edit.setClearButtonEnabled(True)
+        self._search_act = self.search_edit.addAction(icons.lucide_icon("search", "#64748b", 13, sw=2.0), QLineEdit.LeadingPosition)
+        self.search_edit.textChanged.connect(self._refresh_text_list)
+        top_bar.addWidget(self.search_edit, 1)
+
+        self._top_spacer = QWidget(self)
+        self._top_spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        top_bar.addWidget(self._top_spacer, 1)
+
+        self.btn_pause = QPushButton("已暂停" if self._paused else "隐私监听", self)
+        self.btn_pause.setFixedHeight(32)
+        self.btn_pause.setIconSize(QSize(13, 13))
+        self.btn_pause.setCheckable(True)
+        self.btn_pause.setChecked(self._paused)
+        self.btn_pause.setToolTip("自动忽略密码管理器与隐私窗口；点击可临时暂停或恢复剪贴板记录")
+        self.btn_pause.setCursor(Qt.PointingHandCursor)
+        self.btn_pause.toggled.connect(self._on_pause_toggled)
+        top_bar.addWidget(self.btn_pause)
+
+        self.btn_clear_text = QPushButton("清空", self)
+        self.btn_clear_text.setFixedHeight(32)
+        self.btn_clear_text.setIconSize(QSize(13, 13))
+        self.btn_clear_text.setToolTip("清空未置顶的文本历史（保留已置顶常用片段）")
+        self.btn_clear_text.setCursor(Qt.PointingHandCursor)
+        self.btn_clear_text.clicked.connect(self._clear_unpinned_text)
+        top_bar.addWidget(self.btn_clear_text)
+        bl.addLayout(top_bar)
+
+        # 图片视图（保持 R156 全部原有结构与冒烟兼容性）
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -2729,10 +3018,10 @@ class ClipHistoryWindow(QWidget):
         self.body_lay = QVBoxLayout(body)
         self.body_lay.setContentsMargins(0, 2, 2, 2)
         self.body_lay.setSpacing(6)
-        self.empty = QLabel("暂无记录 · 截图与长截图会自动出现在这里")
+        self.empty = QLabel("暂无图片记录 · 截图与长截图会自动出现在这里")
         self.empty.setAlignment(Qt.AlignCenter)
         self.body_lay.addWidget(self.empty)
-        self.grid_host = QWidget()               # R156 方卡网格宿主
+        self.grid_host = QWidget()
         self.grid_host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         self.grid = QGridLayout(self.grid_host)
         self.grid.setContentsMargins(0, 0, 0, 0)
@@ -2748,26 +3037,290 @@ class ClipHistoryWindow(QWidget):
         self.scroll.viewport().setAutoFillBackground(False)
         body.setAutoFillBackground(False)
         bl.addWidget(self.scroll, 1)
-        self.hint = QLabel("点击卡片复制 · 悬停可钉住 / 编辑 / 删除")
+
+        # 文本与常用片段视图（独立 QScrollArea）
+        self.text_scroll = QScrollArea()
+        self.text_scroll.setWidgetResizable(True)
+        self.text_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.text_body = QWidget()
+        self.text_lay = QVBoxLayout(self.text_body)
+        self.text_lay.setContentsMargins(0, 2, 2, 2)
+        self.text_lay.setSpacing(6)
+        self.text_scroll.setWidget(self.text_body)
+        self.text_scroll.viewport().setAutoFillBackground(False)
+        self.text_body.setAutoFillBackground(False)
+        bl.addWidget(self.text_scroll, 1)
+
+        self.hint = QLabel("点击复制 · Shift+点击 剥离格式纯文本复制 · 密码管理器自动忽略")
         bl.addWidget(self.hint)
         for e in list(history):
             self._append_row(e, front=False)
         self.body_lay.addStretch()
-        self._recount()
+        self._switch_mode(self._mode)
         self.apply_theme(self._theme)
+
+    def _sync_clip_icons(self):
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        img_col = ("#ffffff" if is_dark else "#1d4ed8") if self.btn_tab_img.isChecked() else t["tx2"]
+        txt_col = ("#ffffff" if is_dark else "#1d4ed8") if self.btn_tab_text.isChecked() else t["tx2"]
+        self.btn_tab_img.setIcon(icons.lucide_icon("image", img_col, 13, sw=2.0))
+        self.btn_tab_text.setIcon(icons.lucide_icon("file-text", txt_col, 13, sw=2.0))
+        if self._paused:
+            p_col = "#fbbf24" if is_dark else "#b45309"
+            self.btn_pause.setIcon(icons.lucide_icon("pause", p_col, 13, sw=2.1))
+        else:
+            p_col = "#4ade80" if is_dark else "#15803d"
+            self.btn_pause.setIcon(icons.lucide_icon("shield", p_col, 13, sw=2.0))
+        self.btn_clear_text.setIcon(icons.lucide_icon("trash-2", t["tx2"], 13, sw=2.0))
+        if hasattr(self, "_search_act") and self._search_act is not None:
+            self._search_act.setIcon(icons.lucide_icon("search", t["tx3"], 13, sw=2.0))
+
+    def _switch_mode(self, mode):
+        self._mode = "text" if (mode == "text" and self.text_store is not None) else "img"
+        is_text = (self._mode == "text")
+        self.btn_tab_img.setChecked(not is_text)
+        self.btn_tab_text.setChecked(is_text)
+        self.btn_tab_text.setVisible(self.text_store is not None)
+        self.search_edit.setVisible(is_text)
+        self._top_spacer.setVisible(not is_text)
+        self.btn_clear_text.setVisible(is_text)
+        self.scroll.setVisible(not is_text)
+        self.text_scroll.setVisible(is_text)
+        self._sync_clip_icons()
+        if is_text:
+            self._refresh_text_list()
+        self._recount()
+
+    def _on_pause_toggled(self, paused):
+        self._paused = bool(paused)
+        self.btn_pause.setText("已暂停" if self._paused else "隐私监听")
+        self._sync_clip_icons()
+        if callable(self.on_toggle_pause):
+            self.on_toggle_pause(self._paused)
+        self._feedback("已暂停剪贴板记录" if self._paused else "已恢复剪贴板记录（自动忽略密码软件）")
+
+    def _clear_unpinned_text(self):
+        if self.text_store is None:
+            return
+        self.text_store.clear_unpinned()
+        self._refresh_text_list()
+        self._feedback("已清空未置顶文本，已置顶常用片段安全保留")
+
+    def refresh_text_entries(self):
+        if self._mode == "text":
+            self._refresh_text_list()
+        else:
+            self._recount()
+
+    def _refresh_text_list(self):
+        while self.text_lay.count():
+            it = self.text_lay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+        if self.text_store is None:
+            return
+        items = self.text_store.list_items(self.search_edit.text(), limit=80)
+        t = G.tokens(self._theme)
+        if not items:
+            lbl = QLabel("暂无文本记录 · 复制文字后自动出现（可置顶发票抬头、地址或常用话术）")
+            lbl.setAlignment(Qt.AlignCenter)
+            lbl.setWordWrap(True)
+            lbl.setStyleSheet(f"color:{t['tx3']};font-size:12.5px;padding:40px 16px;background:transparent;")
+            self.text_lay.addWidget(lbl)
+        else:
+            for item in items:
+                self.text_lay.addWidget(self._make_text_card(item))
+        self.text_lay.addStretch()
+        self._recount()
+
+    def _make_text_card(self, item):
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        pinned = bool(item.get("pinned"))
+        card = QFrame(self.text_body)
+        card.setObjectName("clipTextCard")
+        card.setCursor(Qt.PointingHandCursor)
+        c_bg = "#1c1e24" if is_dark else "#ffffff"
+        c_bd = (
+            ("rgba(96,165,250,56)" if is_dark else "rgba(37,99,235,52)")
+            if pinned else ("rgba(255,255,255,14)" if is_dark else "rgba(58,80,138,24)")
+        )
+        c_hv_bd = "rgba(96,165,250,110)" if is_dark else "rgba(37,99,235,96)"
+        card.setStyleSheet(
+            f"QFrame#clipTextCard{{background:{c_bg};border:1px solid {c_bd};border-radius:10px;}}"
+            f"QFrame#clipTextCard:hover{{border-color:{c_hv_bd};}}"
+        )
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(12, 10, 10, 9)
+        cl.setSpacing(7)
+        preview = " ".join((item["v"] or "").splitlines())
+        if len(preview) > 140:
+            preview = preview[:140] + "…"
+        lbl = QLabel(preview, card)
+        lbl.setWordWrap(True)
+        lbl.setStyleSheet(f"color:{t['tx']};font-size:12.5px;line-height:1.45;background:transparent;border:none;")
+        cl.addWidget(lbl)
+
+        foot = QHBoxLayout()
+        foot.setContentsMargins(0, 0, 0, 0)
+        foot.setSpacing(6)
+        if pinned:
+            pin_pill = QLabel("置顶", card)
+            p_fg = "#93c5fd" if is_dark else "#1d4ed8"
+            p_bg = "rgba(59,130,246,32)" if is_dark else "#dbeafe"
+            pin_pill.setStyleSheet(
+                f"color:{p_fg};background:{p_bg};border:none;border-radius:5px;"
+                f"padding:1px 6px;font-size:10.5px;font-weight:600;"
+            )
+            foot.addWidget(pin_pill)
+        at = time.strftime("%m-%d %H:%M", time.localtime(item.get("at", time.time())))
+        src = f" · {item['source']}" if item.get("source") else ""
+        meta = QLabel(f"{len(item['v'])} 字 · {at}{src}", card)
+        meta.setStyleSheet(f"color:{t['tx3']};font-size:11px;background:transparent;border:none;")
+        foot.addWidget(meta, 1)
+
+        btn_bg = "rgba(255,255,255,10)" if is_dark else "#eef3fc"
+        btn_hv = "rgba(255,255,255,22)" if is_dark else "#dfe9fb"
+        btn_bd = "rgba(255,255,255,14)" if is_dark else "rgba(58,80,138,20)"
+
+        def copy_plain():
+            import clipboard_pro
+            QGuiApplication.clipboard().setText(clipboard_pro.strip_plain_text(item["v"]))
+            self._feedback("已纯文本复制（已剥离所有网页/Word 格式）")
+
+        def toggle_pin():
+            self.text_store.set_pinned(item["id"], not pinned)
+            self._refresh_text_list()
+            self._feedback("已置顶常用片段" if not pinned else "已取消置顶")
+
+        def del_item():
+            self.text_store.delete_item(item["id"])
+            self._refresh_text_list()
+            self._feedback("已删除文本记录")
+
+        b_plain = QPushButton("纯文本", card)
+        b_plain.setFixedHeight(25)
+        b_plain.setIcon(icons.lucide_icon("copy", t["tx2"], 12, sw=2.0))
+        b_plain.setIconSize(QSize(12, 12))
+        b_plain.setToolTip("剥离所有字体与底色，以纯文本复制到剪贴板")
+        b_plain.setCursor(Qt.PointingHandCursor)
+        b_plain.setStyleSheet(
+            f"QPushButton{{background:{btn_bg};color:{t['tx2']};border:1px solid {btn_bd};border-radius:6px;"
+            f"padding:0 9px;font-size:11px;font-weight:500;}}"
+            f"QPushButton:hover{{background:{btn_hv};color:{t['tx']};}}"
+        )
+        b_plain.clicked.connect(copy_plain)
+        foot.addWidget(b_plain)
+
+        b_pin = QPushButton(card)
+        b_pin.setFixedSize(26, 25)
+        b_pin.setIcon(icons.lucide_icon("pin", t["accent"] if pinned else t["tx2"], 13, sw=2.0))
+        b_pin.setIconSize(QSize(13, 13))
+        b_pin.setToolTip("取消置顶" if pinned else "置顶为常用片段（清空时保留）")
+        b_pin.setCursor(Qt.PointingHandCursor)
+        pin_bg_cur = ("rgba(59,130,246,28)" if is_dark else "#dbeafe") if pinned else btn_bg
+        pin_bd_cur = ("rgba(96,165,250,64)" if is_dark else "rgba(37,99,235,44)") if pinned else btn_bd
+        b_pin.setStyleSheet(
+            f"QPushButton{{background:{pin_bg_cur};border:1px solid {pin_bd_cur};border-radius:6px;padding:0;}}"
+            f"QPushButton:hover{{background:{btn_hv};}}"
+        )
+        b_pin.clicked.connect(toggle_pin)
+        foot.addWidget(b_pin)
+
+        b_del = QPushButton(card)
+        b_del.setFixedSize(26, 25)
+        del_hv_bg = "rgba(239,68,68,28)" if is_dark else "#fee2e2"
+        del_hv_bd = "rgba(248,113,113,70)" if is_dark else "rgba(220,38,38,52)"
+        b_del.setIcon(icons.lucide_icon("trash-2", "#f87171" if is_dark else "#dc2626", 13, sw=2.0))
+        b_del.setIconSize(QSize(13, 13))
+        b_del.setToolTip("删除此条记录")
+        b_del.setCursor(Qt.PointingHandCursor)
+        b_del.setStyleSheet(
+            f"QPushButton{{background:{btn_bg};border:1px solid {btn_bd};border-radius:6px;padding:0;}}"
+            f"QPushButton:hover{{background:{del_hv_bg};border-color:{del_hv_bd};}}"
+        )
+        b_del.clicked.connect(del_item)
+        foot.addWidget(b_del)
+        cl.addLayout(foot)
+
+        def on_press(ev):
+            if ev.button() == Qt.LeftButton:
+                if ev.modifiers() & Qt.ShiftModifier:
+                    copy_plain()
+                else:
+                    QGuiApplication.clipboard().setText(item["v"])
+                    self._feedback("已复制文本 · Shift+点击可纯文本粘贴")
+            QFrame.mousePressEvent(card, ev)
+
+        card.mousePressEvent = on_press
+        return card
 
     def apply_theme(self, theme="dark"):
         self._theme = "light" if theme == "light" else "dark"
         t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
         apply_plugin_shell_theme(self, self._theme)
         self.setStyleSheet(build_plugin_qss(self._theme) + build_clip_qss(self._theme))
+        # R339 分段轨道切页（与 iPhone 投屏 / 简截互传完全同源）
+        if is_dark:
+            self._tab_track.setStyleSheet(
+                "QFrame#clipTabTrack{background:rgba(255,255,255,10);border:1px solid rgba(255,255,255,16);border-radius:9px;}"
+                "QPushButton#clipSegTab{background:transparent;color:#9aa5b8;border:1px solid transparent;"
+                "border-radius:7px;padding:0 11px;font-size:12px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}"
+                "QPushButton#clipSegTab:hover{background:rgba(255,255,255,14);color:#e2e8f0;}"
+                "QPushButton#clipSegTab:checked{background:rgba(59,130,246,56);color:#ffffff;"
+                "border:1px solid rgba(96,165,250,130);font-weight:600;}"
+            )
+        else:
+            self._tab_track.setStyleSheet(
+                "QFrame#clipTabTrack{background:rgba(226,234,248,210);border:1px solid rgba(58,80,138,24);border-radius:9px;}"
+                "QPushButton#clipSegTab{background:transparent;color:#475569;border:1px solid transparent;"
+                "border-radius:7px;padding:0 11px;font-size:12px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}"
+                "QPushButton#clipSegTab:hover{background:rgba(255,255,255,155);color:#0b0f19;}"
+                "QPushButton#clipSegTab:checked{background:#ffffff;color:#1d4ed8;"
+                "border:1px solid rgba(37,99,235,76);font-weight:600;}"
+            )
+        util_bg = "#1c1e24" if is_dark else "#ffffff"
+        util_hv = "#262934" if is_dark else "#f1f5fd"
+        util_bd = "rgba(255,255,255,16)" if is_dark else "rgba(58,80,138,26)"
+        self.btn_clear_text.setStyleSheet(
+            f"QPushButton{{background:{util_bg};color:{t['tx2']};border:1px solid {util_bd};border-radius:8px;"
+            f"padding:0 11px;font-size:12px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}}"
+            f"QPushButton:hover{{background:{util_hv};color:{t['tx']};}}"
+        )
+        pause_fg = "#fbbf24" if is_dark else "#b45309"
+        pause_bg = "rgba(245,158,11,26)" if is_dark else "#fef3c7"
+        pause_bd = "rgba(245,158,11,96)" if is_dark else "rgba(217,119,6,84)"
+        self.btn_pause.setStyleSheet(
+            f"QPushButton{{background:{util_bg};color:{t['tx2']};border:1px solid {util_bd};border-radius:8px;"
+            f"padding:0 11px;font-size:12px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}}"
+            f"QPushButton:hover{{background:{util_hv};color:{t['tx']};}}"
+            f"QPushButton:checked{{background:{pause_bg};color:{pause_fg};border:1px solid {pause_bd};font-weight:600;}}"
+        )
+        self.search_edit.setStyleSheet(
+            f"QLineEdit{{background:{t['input_bg_css']};color:{t['tx']};border:1px solid {t['input_border_css']};"
+            f"border-radius:8px;padding:0 9px;font-size:12px;font-family:'Segoe UI','Microsoft YaHei UI';}}"
+            f"QLineEdit:focus{{border-color:{t['accent']};}}"
+        )
+        self.text_scroll.setStyleSheet(
+            "QScrollArea,QScrollArea>QWidget>QWidget{background:transparent;border:none;}"
+            "QScrollBar:vertical{background:transparent;width:5px;}"
+            f"QScrollBar::handle:vertical{{background:{t['scroll_handle']};border-radius:2px;min-height:28px;}}"
+            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
+            "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:none;}"
+        )
+        self._sync_clip_icons()
         self.empty.setStyleSheet(f"color:{t['tx3']};font-size:12.5px;padding:40px 0;background:transparent;")
         self.hint.setStyleSheet(f"color:{t['tx3']};font-size:11.5px;background:transparent;")
         for row in self.rows:
             if hasattr(row, "apply_theme"):
                 row.apply_theme(self._theme)
+        if self._mode == "text":
+            self._refresh_text_list()
 
-    # ---- 卡片管理 ----
     def _append_row(self, entry, front=True):
         row = _ClipCard(entry, self)
         if front:
@@ -2778,12 +3331,12 @@ class ClipHistoryWindow(QWidget):
         self._recount()
 
     def prepend_entry(self, entry):
-        while len(self.rows) >= 10:                     # 与控制器上限（10 条）同步：视图裁掉最旧
+        while len(self.rows) >= 10:
             old = self.rows.pop()
             old.setParent(None)
             old.deleteLater()
         self._append_row(entry, front=True)
-        while len(self.rows) > len(self.history):       # 数据层可能同时淘汰了最旧（图片 6 张内存保护）：视图随数据收缩
+        while len(self.rows) > len(self.history):
             old = self.rows.pop()
             old.setParent(None)
             old.deleteLater()
@@ -2791,7 +3344,6 @@ class ClipHistoryWindow(QWidget):
         self._recount()
 
     def _cols_for_width(self, w):
-        """n 卡占宽 n×CARD+(n-1)×GAP ≤ w → 纯函数便于锁断言。"""
         return max(1, int((w + self.GAP) // (self.CARD + self.GAP)))
 
     def _relayout(self):
@@ -2803,29 +3355,33 @@ class ClipHistoryWindow(QWidget):
         if signature == self._layout_signature:
             return
         self._layout_signature = signature
-        while self.grid.count():                        # 摘出不销毁：卡片只重新摆位
+        while self.grid.count():
             self.grid.takeAt(0)
         for i, row in enumerate(self.rows):
             row.set_card_size(side)
-            self.grid.addWidget(row, i // cols, i % cols,
-                                Qt.AlignTop | Qt.AlignLeft)
+            self.grid.addWidget(row, i // cols, i % cols, Qt.AlignTop | Qt.AlignLeft)
         self.grid.invalidate()
         self.grid_host.updateGeometry()
 
     def eventFilter(self, obj, ev):
         if obj is self.scroll.viewport() and ev.type() == QEvent.Resize:
-            # 等 viewport 完成布局后读实际可用宽度，包含滚动条出现/消失。
             self._relayout_timer.start(0)
         return super().eventFilter(obj, ev)
 
     def _recount(self):
-        self.cnt.setText(f"{len(self.rows)} 条")
+        tn = self.text_store.count_items("") if self.text_store is not None else 0
+        self.btn_tab_text.setText(f"文本与常用 ({tn})" if tn else "文本与常用")
+        if self._mode == "text" and self.text_store is not None:
+            q = self.search_edit.text().strip()
+            n = self.text_store.count_items(q) if q else tn
+            self.cnt.setText(f"{n} 条文本")
+        else:
+            self.cnt.setText(f"{len(self.rows)} 条")
         self.empty.setVisible(not self.rows)
 
     def _feedback(self, text):
         self.hint.setText(text)
         self.hint.setStyleSheet("color:#22c55e;font-size:11.5px;")
-
 
 class _ClipCard(QFrame):
     """R156 方形卡片（_ClipRow 行式退役）：图片尽量铺满卡片、规格信息叠在底部；

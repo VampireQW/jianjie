@@ -317,16 +317,49 @@ def read_back_info(path, max_samples=10**6):
             _ole32.CoUninitialize()
 
 
-def nv12_to_bgra(nv12, w, h):
-    """NV12 uint8 数组 → top-down BGRA ndarray（BT.601 工作室范围，bgr_to_nv12 的逆变换）。
+def nv12_to_bgra(nv12, w, h, stride=None):
+    """NV12 uint8 数组 → top-down BGRA ndarray（BT.601 工作室范围，支持 16px 宏块行/高 stride 填充）。
 
     2x2 最近邻上采样色度（与编码侧 2x2 均值下采样对偶）；int32 域，1080p 单帧约 20ms。"""
-    y = nv12[:h * w].reshape(h, w).astype(np.int32)
-    uv = nv12[h * w:h * w * 3 // 2].reshape(h // 2, w)
+    nbytes = len(nv12)
+    eff_w = w & ~1
+    eff_h = h & ~1
+    # 解析有效行步长与平面高度（Windows H.264 硬解常按 16px 宏块对齐填充高度，如 1080→1088、360→368）
+    use_stride = 0
+    plane_h = 0
+    cands = []
+    if stride and int(stride) >= w:
+        cands.append(int(stride))
+    if w not in cands:
+        cands.append(w)
+    for align in (16, 32, 64, 128):
+        s_a = ((w + align - 1) // align) * align
+        if s_a not in cands:
+            cands.append(s_a)
+    for cand_s in cands:
+        if (nbytes * 2) % (3 * cand_s) == 0:
+            ph = (nbytes * 2) // (3 * cand_s)
+            if ph >= h and ph % 2 == 0:
+                use_stride, plane_h = cand_s, ph
+                break
+    if not use_stride:
+        # 兜底：若尾端带额外对齐字节，按首个满足 stride*plane_h*3//2 <= nbytes 的 16 对齐高度切片
+        use_stride = int(stride) if (stride and int(stride) >= w) else w
+        plane_h = ((h + 15) // 16) * 16
+        if use_stride * plane_h * 3 // 2 > nbytes:
+            plane_h = (nbytes * 2) // (3 * use_stride)
+            plane_h = plane_h & ~1
+        if plane_h < eff_h:
+            raise RuntimeError("NV12 帧尺寸不足：%d 字节无法承载 %dx%d（stride=%d）"
+                               % (nbytes, w, h, use_stride))
+    y_bytes = plane_h * use_stride
+    uv_bytes = (plane_h // 2) * use_stride
+    y = nv12[:y_bytes].reshape(plane_h, use_stride)[:eff_h, :eff_w].astype(np.int32)
+    uv = nv12[y_bytes:y_bytes + uv_bytes].reshape(plane_h // 2, use_stride)[:eff_h // 2, :eff_w]
     u = np.repeat(np.repeat(uv[:, 0::2], 2, axis=0), 2, axis=1).astype(np.int32) - 128
     v = np.repeat(np.repeat(uv[:, 1::2], 2, axis=0), 2, axis=1).astype(np.int32) - 128
     c = y - 16
-    out = np.empty((h, w, 4), np.uint8)
+    out = np.empty((eff_h, eff_w, 4), np.uint8)
     out[..., 0] = np.clip((298 * c + 516 * u + 128) >> 8, 0, 255)
     out[..., 1] = np.clip((298 * c - 100 * u - 208 * v + 128) >> 8, 0, 255)
     out[..., 2] = np.clip((298 * c + 409 * v + 128) >> 8, 0, 255)
@@ -361,10 +394,20 @@ class MfFrameReader:
             _check(_proto(reader, 7, HRESULT, (c_uint32, c_void_p, c_void_p))(
                 reader, _FIRST_VIDEO_STREAM, None, mt), "SetCurrentMediaType(NV12)")
             _release(mt)
-            # 实际输出参数（GetCurrentMediaType=6，GetUINT64=8）：尺寸与帧率
-            cur = c_void_p()
-            _check(_proto(reader, 6, HRESULT, (c_uint32, c_void_p))(
-                reader, _FIRST_VIDEO_STREAM, byref(cur)), "GetCurrentMediaType")
+            self._stride = 0
+            self._refresh_media_type()
+            if self.w < 16 or self.h < 16:
+                raise ValueError("源视频尺寸过小：%dx%d" % (self._w0, self._h0))
+        except Exception:
+            self.close()
+            raise
+
+    def _refresh_media_type(self):
+        cur = c_void_p()
+        _check(_proto(self._reader, 6, HRESULT, (c_uint32, c_void_p))(
+            self._reader, _FIRST_VIDEO_STREAM, byref(cur)), "GetCurrentMediaType")
+        try:
+            get_u32 = _proto(cur, 7, HRESULT, (c_void_p, c_void_p))
             get_u64 = _proto(cur, 8, HRESULT, (c_void_p, c_void_p))
             v = c_uint64(0)
             _check(get_u64(cur, byref(_MF_MT_FRAME_SIZE), byref(v)), "GetUINT64(size)")
@@ -373,13 +416,15 @@ class MfFrameReader:
             v2 = c_uint64(0)
             hr = get_u64(cur, byref(_MF_MT_FRAME_RATE), byref(v2))
             den = v2.value & 0xFFFFFFFF
-            self.fps = (v2.value >> 32) / den if hr == 0 and den else 30.0
+            self.fps = (v2.value >> 32) / den if hr == 0 and den else getattr(self, "fps", 30.0)
+            st = c_uint32(0)
+            if get_u32(cur, byref(_MF_MT_DEFAULT_STRIDE), byref(st)) == 0:
+                s_val = ctypes.c_int32(st.value).value
+                self._stride = abs(int(s_val)) if s_val else self._w0
+            else:
+                self._stride = self._w0
+        finally:
             _release(cur)
-            if self.w < 16 or self.h < 16:
-                raise ValueError("源视频尺寸过小：%dx%d" % (self._w0, self._h0))
-        except Exception:
-            self.close()
-            raise
 
     def frames(self, max_samples=10**8):
         """yield (ts_100ns, top-down BGRA ndarray，裁偶后 w×h)。调用方负责 close()。"""
@@ -390,7 +435,11 @@ class MfFrameReader:
             idx, flags, ts, samp = c_uint32(0), c_uint32(0), c_int64(0), c_void_p()
             _check(read_sample(self._reader, _FIRST_VIDEO_STREAM, 0,
                                byref(idx), byref(flags), byref(ts), byref(samp)), "ReadSample")
+            if flags.value & 0x00000010:              # MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED
+                self._refresh_media_type()
             if not samp.value:                        # EOF
+                if flags.value & 0x00000010:
+                    continue
                 break
             n += 1
             try:
@@ -401,16 +450,13 @@ class MfFrameReader:
                     pbuf, pmax, pcur = c_void_p(), c_uint32(0), c_uint32(0)
                     _check(_proto(buf, 3, HRESULT, (c_void_p, c_void_p, c_void_p))(
                         buf, byref(pbuf), byref(pmax), byref(pcur)), "Buffer.Lock")
-                    if pcur.value != self._h0 * self._w0 * 3 // 2:
-                        raise RuntimeError("NV12 帧非紧凑布局：%d != %d（stride 填充未支持）"
-                                           % (pcur.value, self._h0 * self._w0 * 3 // 2))
                     arr = np.frombuffer(ctypes.string_at(pbuf.value, pcur.value), np.uint8)
                     _proto(buf, 4, HRESULT, ())(buf)
                 finally:
                     _release(buf)
             finally:
                 _release(samp)
-            top = nv12_to_bgra(arr, self._w0, self._h0)      # 恒 top-down（YUV 无 bottom-up 惯例）
+            top = nv12_to_bgra(arr, self._w0, self._h0, stride=self._stride)
             yield int(ts.value), top[:self.h, :self.w]
 
     def close(self):

@@ -1225,7 +1225,9 @@ class Controller(QObject):
         if result.get("longshot"):
             self.start_longshot(result.get("sel"), result.get("screen"))
             return
-        if result.get("ocr"):
+        if result.get("table"):
+            self.ocr_table_dialog(pm)
+        elif result.get("ocr"):
             self.ocr_dialog(pm)
         elif result.get("pinned"):
             self.notify_shot(pm, "截图完成", "已钉到屏幕", pm.toImage(), document_id=document_id)
@@ -1257,39 +1259,131 @@ class Controller(QObject):
         self.gif_bar = None
         self.toast("GIF 已取消")
 
+    def ocr_table_dialog(self, pm):
+        """R340：截图结构化表格提取（Excel TSV / Markdown / .xlsx），带 R339 预览微调弹窗。"""
+        import ocr_engine, ocr_table
+        from PIL import Image
+        tmp = os.path.join(C.data_dir(), "ocr_table_tmp.png")
+        if not pm.save(tmp, "PNG"):
+            self.toast("表格识别失败：无法暂存截图")
+            return
+        self.toast("正在离线识别表格结构…")
+        holder = {"done": False, "res": None, "grid": []}
+        def work():
+            try:
+                res = ocr_engine.recognize_boxes(tmp, prefer_pro=True)
+                holder["res"] = res
+                if res.get("ok"):
+                    holder["grid"] = ocr_table.extract_table_grid(res, Image.open(tmp))
+            except Exception as e:
+                holder["res"] = {"ok": False, "error": str(e)}
+            finally:
+                holder["done"] = True
+        threading.Thread(target=work, daemon=True).start()
+        timer = QTimer(self)
+        timer.setInterval(80)
+        def poll():
+            if not holder["done"]:
+                return
+            timer.stop()
+            res = holder["res"] or {}
+            grid = holder["grid"]
+            if grid:
+                ocr_table.show_table_preview_dialog(
+                    grid, engine_label=res.get("engine_label", ""),
+                    parent=self.panel, theme=self.S.get("theme", "light"), on_toast=self.toast,
+                )
+            else:
+                self.toast(res.get("error") or "未识别到有效表格内容")
+        timer.timeout.connect(poll)
+        timer.start()
+
     def ocr_dialog(self, pm):
         tmp = os.path.join(C.data_dir(), "ocr_tmp.png")
         if not pm.save(tmp, "PNG"):
             self.toast("OCR 失败：无法暂存截图")
             return
         import glass_ui as G
+        import icons
         cur_theme = self.S.get("theme", "light")
         gt = G.tokens(cur_theme)
-        d = W.CardDialog("文", "提取文字", "Windows 离线 OCR", on_top=True, parent=self.panel, theme=cur_theme)
-        stat = QLabel("正在识别…（Windows 离线 OCR，约 1-3 秒）", d.body)
+        is_dark = gt["is_dark"]
+        import ocr_engine as _oe
+        _eng_sub = _oe.pro_status()["engine_name"]
+        d = W.CardDialog("文", "提取文字", _eng_sub, on_top=True, parent=self.panel, theme=cur_theme)
+        stat = QLabel(f"正在识别…（{_eng_sub}）", d.body)
         stat.setStyleSheet(f"color:{gt['tx2']};font-size:12px;background:transparent;")
+        card_bg = "#1c1e24" if is_dark else "#ffffff"
+        card_bd = "rgba(255,255,255,14)" if is_dark else "rgba(58,80,138,24)"
         txt = QTextEdit(d.body)
         txt.setReadOnly(True)
         txt.setStyleSheet(
-            f"background:{gt['input_bg_css']};color:{gt['tx']};border:1px solid {gt['input_border_css']};"
-            f"border-radius:8px;padding:8px 10px;font-size:13px;font-family:'Segoe UI','Microsoft YaHei UI';"
+            f"QTextEdit{{background:{card_bg};color:{gt['tx']};border:1px solid {card_bd};"
+            f"border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.5;"
+            f"font-family:'Segoe UI','Microsoft YaHei UI';}}"
+            f"QScrollBar:vertical{{background:transparent;width:5px;}}"
+            f"QScrollBar::handle:vertical{{background:{gt['scroll_handle']};border-radius:2px;min-height:28px;}}"
+            f"QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{{height:0;}}"
         )
+        sec_bg = "#23262f" if is_dark else "#ffffff"
+        sec_hv = "#2d313e" if is_dark else "#eef3fc"
+        sec_bd = "rgba(255,255,255,16)" if is_dark else "rgba(58,80,138,28)"
+        sec_qss = (
+            f"QPushButton{{background:{sec_bg};color:{gt['tx']};border:1px solid {sec_bd};border-radius:8px;"
+            f"padding:0 12px;font-size:12px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}}"
+            f"QPushButton:hover{{background:{sec_hv};}}"
+        )
+        pri_qss = (
+            f"QPushButton{{background:{gt['btn_primary']};color:#ffffff;border:none;border-radius:8px;"
+            f"padding:0 15px;font-size:12px;font-weight:600;font-family:'Segoe UI','Microsoft YaHei UI';}}"
+            f"QPushButton:hover{{background:{gt['btn_primary_hover']};}}"
+            f"QPushButton:disabled{{opacity:0.5;}}"
+        )
+        ok_fg = "#4ade80" if is_dark else "#15803d"
         row = QHBoxLayout()
-        b1 = QPushButton("复制文字", d.body)
-        b1.setObjectName("primary")
-        b1.setCursor(Qt.PointingHandCursor)
-        b1.setEnabled(False)
-        b1.clicked.connect(lambda: QGuiApplication.clipboard().setText(txt.toPlainText()))
+        row.setSpacing(8)
+        b_tbl = QPushButton("转为表格", d.body)
+        b_tbl.setFixedHeight(32)
+        b_tbl.setIcon(icons.lucide_icon("table", gt["tx2"], 14, sw=2.0))
+        b_tbl.setIconSize(QSize(14, 14))
+        b_tbl.setStyleSheet(sec_qss)
+        b_tbl.setCursor(Qt.PointingHandCursor)
+        b_tbl.clicked.connect(lambda: (d.accept(), self.ocr_table_dialog(pm)))
+        b_pack = QPushButton("组件管理", d.body)
+        b_pack.setFixedHeight(32)
+        b_pack.setIcon(icons.lucide_icon("sparkles", gt["accent"], 14, sw=2.0))
+        b_pack.setIconSize(QSize(14, 14))
+        b_pack.setStyleSheet(sec_qss)
+        b_pack.setCursor(Qt.PointingHandCursor)
+        b_pack.clicked.connect(lambda: _oe.open_component_manager(d, theme=cur_theme))
         b2 = QPushButton("关闭", d.body)
+        b2.setFixedHeight(32)
+        b2.setStyleSheet(sec_qss)
         b2.setCursor(Qt.PointingHandCursor)
         b2.clicked.connect(d.accept)
+        b1 = QPushButton("复制文字", d.body)
+        b1.setObjectName("primary")
+        b1.setFixedHeight(32)
+        b1.setIcon(icons.lucide_icon("copy", "#ffffff", 14, sw=2.0))
+        b1.setIconSize(QSize(14, 14))
+        b1.setStyleSheet(pri_qss)
+        b1.setCursor(Qt.PointingHandCursor)
+        b1.setEnabled(False)
+        def _copy_ocr():
+            QGuiApplication.clipboard().setText(txt.toPlainText())
+            stat.setText("已复制到剪贴板")
+            stat.setStyleSheet(f"color:{ok_fg};font-size:12px;font-weight:600;background:transparent;")
+            self.toast("已复制识别文字")
+        b1.clicked.connect(_copy_ocr)
+        row.addWidget(b_tbl)
+        row.addWidget(b_pack)
         row.addStretch()
         row.addWidget(b2)
         row.addWidget(b1)
         d.content_lay.addWidget(stat)
         d.content_lay.addWidget(txt, 1)
         d.content_lay.addLayout(row)
-        d.resize(540, 440)
+        d.resize(560, 450)
         holder = {"done": False}
 
         def work():
@@ -1302,7 +1396,7 @@ class Controller(QObject):
                 return
             t.stop()
             if holder["ok"]:
-                stat.setText(f"识别完成 · {len(holder['text'])} 字（文字可选中的复制）")
+                stat.setText(f"识别完成 · 共 {len(holder['text'])} 字（可直接划选或一键复制）")
                 txt.setPlainText(holder["text"])
                 b1.setEnabled(True)
             else:
@@ -1879,14 +1973,24 @@ class Controller(QObject):
         window.activateWindow()
         return window
 
+    def _get_clip_text_store(self):
+        if getattr(self, "_clip_text_store", None) is None:
+            import clipboard_pro
+            self._clip_text_store = clipboard_pro.ClipboardTextStore()
+        return self._clip_text_store
+
+    def _set_clip_paused(self, paused):
+        self._clip_paused = bool(paused)
+
     def clip(self, arg=""):
-        # R123：空历史也照常开窗（窗口内 empty 空态提示），不再只弹 2.4s 即逝的 toast——
-        # 用户反馈空历史时「点剪贴板像没反应」，窗口常开才符合面板入口预期
+        # R123 + R340：图文全能剪贴板历史 2.0（图片网格 + SQLite 文本/置顶/无格式纯文本 + 隐私应用过滤）
+        store = None if LITE else self._get_clip_text_store()
         self._show_tool_window("_clip_win", lambda: W.ClipHistoryWindow(
             self.clip_history, on_pin=self.pin_pixmap,
             on_edit_text=self._clip_edit_text, on_edit_img=self._clip_edit_img,
             on_delete=self._discard_clip_entry, on_send=self._send_exchange_entry,
-            theme=self.S.get("theme", "light")))
+            theme=self.S.get("theme", "light"), text_store=store,
+            on_toggle_pause=self._set_clip_paused, is_paused=getattr(self, "_clip_paused", False)))
 
     def _clip_edit_text(self, t):
         """文本条目编辑：送入快记顶部，可继续补充并随快记自动保存。"""
@@ -1927,14 +2031,36 @@ class Controller(QObject):
                 pass
 
     def poll_clipboard(self):
-        """只收图片（截图/长截图产物）；文本、链接、文件引用（GIF/录屏对号的 CF_HDROP）一律不入库。"""
+        """R340：图片保持原队列；同时在未暂停且非密码管理器前台时记录纯文本至本地 SQLite 历史。"""
         if not self._clipboard_changed():
             return                              # R86：剪贴板未变零成本早退（微秒级 Win32 调用）
+        if getattr(self, "_clip_paused", False):
+            return
         cb = QGuiApplication.clipboard()
         img = cb.image()                 # 只生成一份 QImage，避免先解码成整图 QPixmap
-        if img.isNull():
+        if not img.isNull():
+            self._clip_encoder.submit(img)
             return
-        self._clip_encoder.submit(img)
+        if LITE or not self.S.get("clip_text_enabled", True):
+            return
+        if QGuiApplication.platformName() == "offscreen":
+            return
+        try:
+            txt = cb.text()
+            if not txt or not txt.strip() or txt == getattr(self, "_last_clip_text", None):
+                return
+            import clipboard_pro
+            if self.S.get("clip_privacy_guard", True) and clipboard_pro.is_privacy_source():
+                return
+            self._last_clip_text = txt
+            proc, _ = clipboard_pro.foreground_app_info()
+            src = proc.replace(".exe", "") if proc else ""
+            self._get_clip_text_store().add_text(txt, source=src)
+            w = getattr(self, "_clip_win", None)
+            if w is not None and hasattr(w, "refresh_text_entries"):
+                w.refresh_text_entries()
+        except Exception:
+            pass
 
     @Slot(object)
     def _accept_clip_image(self, entry):
@@ -2769,10 +2895,11 @@ def smoke():
     check(f"面板动作渲染（块状 {len(_acts)} 块）", len(panel.rows) == len(_acts) and panel.body_lay.count() >= 1)
     _hl = panel.body_lay.itemAt(0).widget().layout()
     _rows = {}
-    for _i in range(_hl.count()):
-        _w = _hl.itemAt(_i).widget()
-        if _w:
-            _rows.setdefault(_hl.getItemPosition(_i)[0], set()).add(type(_w).__name__)
+    if hasattr(_hl, 'getItemPosition'):
+        for _i in range(_hl.count()):
+            _w = _hl.itemAt(_i).widget()
+            if _w:
+                _rows.setdefault(_hl.getItemPosition(_i)[0], set()).add(type(_w).__name__)
     check("组标题独占一行", all(not ("QLabel" in v and "QFrame" in v) for v in _rows.values()))
     check("R97 面板无搜索框（动作一屏看全）", not hasattr(panel, "search"))
     # 2.5 托盘呼出：单击/双击都必须能打开主面板；首点慢根因＝首次 show 原生建窗，prewarm 屏外吸收

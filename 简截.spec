@@ -49,7 +49,7 @@ _excludes = [
     "multiprocessing", "yaml", "charset_normalizer",
     "xml", "xmlrpc", "csv", "_pyrepl", "pydoc", "pydoc_data", "bdb", "cmd", "code",
 ]
-_hidden = ["psutil", "qrcode"]
+_hidden = ["psutil", "qrcode", "ocr_engine", "ocr_redact", "ocr_table", "clipboard_pro", "recorder_cinema"]
 if LITE:
     _excludes += ["mss", "qrcode", "fsearch", "sqlite3", "recorder_mf", "iphone_mirror"]   # R120：fsearch 懒导入后 Lite 零引用面，sqlite3 仅它所引；cv2 两版同裁已入公共；recorder_mf 仅录屏用
     _hidden = ["psutil"]
@@ -84,12 +84,13 @@ else:
     _kill = tuple(item for item in _kill if item != "qjpeg")
 
 _ui_datas = [("assets/ui", "assets/ui")] if os.path.isdir(os.path.join(SPECPATH, "assets", "ui")) else []
+_notice_datas = [("THIRD_PARTY_NOTICES.md", ".")] if os.path.isfile(os.path.join(SPECPATH, "THIRD_PARTY_NOTICES.md")) else []
 
 a = Analysis(
     ['main.pyw'],
     pathex=[],
     binaries=_native_binaries,
-    datas=_airplay_datas + _iphone_control_datas + _ui_datas,
+    datas=_airplay_datas + _iphone_control_datas + _ui_datas + _notice_datas,
     hiddenimports=_hidden,
     hookspath=[],
     hooksconfig={},

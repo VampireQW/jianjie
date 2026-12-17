@@ -41,7 +41,7 @@ class LongCanvas(QWidget):
 
     changed = Signal()
 
-    def __init__(self, arr, view_w):
+    def __init__(self, arr, view_w, dpr=None):
         super().__init__(None)
         if isinstance(arr, QImage):
             w, h = arr.width(), arr.height()
@@ -54,14 +54,18 @@ class LongCanvas(QWidget):
             self._base = QImage(arr.data, w, h, 3 * w, QImage.Format_RGB888).copy()
         self._img_w, self._img_h = w, h
         self._s = min(4.0, max(0.8, w / 1080.0))       # 粗细/字号/网格随图宽等比（1080 基准同截图）
-        self._k = min(1.0, max(0.05, (view_w - 48) / max(w, 1)))
-        self.setFixedSize(round(w * self._k), round(h * self._k))
-        # R86 底图缓存：k 缩放一次性付清；paintEvent 纯 blit——超高图（如 1920×35000）
-        # 每次滚动/hover 重绘都对全图重采样，单帧数百 ms，是长图编辑器卡顿主因。
-        # 先缩放 RGB 底稿，只转换预览尺寸，避免额外生成全尺寸 QPixmap。
-        self._base_pm = QPixmap.fromImage(self._base.scaled(
-            self.width(), self.height(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+        if dpr is None:
+            scr0 = QGuiApplication.primaryScreen()
+            dpr = (scr0.devicePixelRatio() if scr0 else 1.0) or 1.0
+        self._dpr_hint = max(1.0, float(dpr))
+        # 高分屏（125%/150%/200%）下上限收在 1/dpr，确保原图 1:1 物理像素锐利展示，不把截图放大 200% 发糊
+        max_k = 1.0 / self._dpr_hint
+        self._k = min(max_k, max(0.05, (view_w - 48) / max(w, 1)))
+        self.setFixedSize(max(1, round(w * self._k)), max(1, round(h * self._k)))
         self._base_preview = QImage()
+        self._base_pm = QPixmap()
+        self._base_pm_dpr = self._dpr_hint
+        self._rebuild_base_pm(self.width(), self.height(), preview=False)
         self._view_preview = False
         self._view_beauty = None
         self._view_offset = QPointF()
@@ -104,6 +108,60 @@ class LongCanvas(QWidget):
         self._drag_moved = False
         self._rs = None                               # 选中标注的 8 向缩放会话
 
+    def _effective_dpr(self):
+        try:
+            d = float(self.devicePixelRatioF() or 0.0)
+            if d >= 1.0 and self.window() is not self:
+                return d
+        except Exception:
+            pass
+        return max(1.0, float(getattr(self, "_dpr_hint", 1.0)))
+
+    def _rebuild_base_pm(self, logical_w, logical_h, preview=False):
+        """按显示器物理 DPR 生成 Lanczos 锐利高分底图缓存：
+        直接从原图下采样至精确物理像素（避免 preview 二次压缩及 Qt 双线性发糊），
+        并在美化/原图双视图下支持整数物理像素 1:1 直绘。"""
+        dpr = self._effective_dpr()
+        self._base_pm_dpr = dpr
+        source = self._base
+        if preview and self._base_preview.isNull():
+            self._base_preview = (self._base.scaled(2560, 2560, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                                  if max(self._img_w, self._img_h) > 2560 else QImage(self._base))
+        # 物理目标像素：不高于源图自身像素（避免无意义放大耗内存），超长图做 36M 像素上限保护
+        target_w = max(1, min(source.width(), round(logical_w * dpr)))
+        target_h = max(1, min(source.height(), round(logical_h * dpr)))
+        max_pixels = 36_000_000
+        if target_w * target_h > max_pixels:
+            ratio = math.sqrt(max_pixels / float(target_w * target_h))
+            target_w = max(1, round(target_w * ratio))
+            target_h = max(1, round(target_h * ratio))
+        if target_w == source.width() and target_h == source.height():
+            self._base_pm = QPixmap.fromImage(source)
+            return
+        # 缩小视图（尤其是美化页 60%~85% 缩放）优先用 Pillow Lanczos，文字锐度显著优于 Qt 盒式/双线性缩放
+        try:
+            from PIL import Image
+            rgba = source.convertToFormat(QImage.Format_RGBA8888)
+            buf = bytes(rgba.constBits())
+            pil = Image.frombuffer("RGBA", (rgba.width(), rgba.height()), buf, "raw", "RGBA", rgba.bytesPerLine(), 1)
+            pil_s = pil.resize((target_w, target_h), Image.Resampling.LANCZOS)
+            out_bytes = pil_s.tobytes("raw", "RGBA")
+            qim = QImage(out_bytes, target_w, target_h, target_w * 4, QImage.Format_RGBA8888).copy()
+            self._base_pm = QPixmap.fromImage(qim)
+        except Exception:
+            self._base_pm = QPixmap.fromImage(
+                source.scaled(target_w, target_h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            )
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        dpr = self._effective_dpr()
+        if abs(dpr - getattr(self, "_base_pm_dpr", 1.0)) > 0.05:
+            lw = max(1, round(self._img_w * self._k))
+            lh = max(1, round(self._img_h * self._k))
+            self._rebuild_base_pm(lw, lh, preview=self._view_preview)
+            self.update()
+
     def set_view_scale(self, scale, preview=False, beauty=None):
         import beautify
         settings = beautify.normalize(beauty) if beauty is not None else None
@@ -126,16 +184,14 @@ class LongCanvas(QWidget):
         self.clearMask()
         self.setFixedSize(width, height)
         self.sel = QRect(0, 0, width, height)
-        if preview:
-            if self._base_preview.isNull():
-                self._base_preview = (self._base.scaled(1200, 1200, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                                      if max(self._img_w, self._img_h) > 1200 else QImage(self._base))
-            source = self._base_preview
-        else:
-            source = self._base
-        image_size = QSize(max(1, round(self._img_w*scale)), max(1, round(self._img_h*scale)))
-        if self._base_pm.size() != image_size or old_preview != preview:
-            self._base_pm = QPixmap.fromImage(source.scaled(image_size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+        lw = max(1, round(self._img_w * scale))
+        lh = max(1, round(self._img_h * scale))
+        dpr = self._effective_dpr()
+        want_w = max(1, min(self._img_w, round(lw * dpr)))
+        want_h = max(1, min(self._img_h, round(lh * dpr)))
+        if (self._base_pm.width() != want_w or self._base_pm.height() != want_h
+                or old_preview != preview or abs(dpr - getattr(self, "_base_pm_dpr", 1.0)) > 0.05):
+            self._rebuild_base_pm(lw, lh, preview=preview)
         for editor in (self.text_editor, self.text_edit):
             if editor is not None:
                 x, y = editor.x()/previous-old_offset.x(), editor.y()/previous-old_offset.y()
@@ -192,7 +248,7 @@ class LongCanvas(QWidget):
         截图侧的 8~72 是逻辑坐标——大图 _s=4 时字号上限 76，照搬会把文字钳小）。"""
         s = self._clone_entry(s)
         k = s["kind"]
-        if k in ("rect", "ellipse", "high"):
+        if k in ("rect", "ellipse", "high", "redact"):
             s["r"] = QRect(nb)
         elif k == "text":
             ratio = min(nb.width() / max(1, ob.width()), nb.height() / max(1, ob.height()))
@@ -295,7 +351,7 @@ class LongCanvas(QWidget):
                 d = math.hypot((pos.x() - (r.left() + rx)) / rx, (pos.y() - (r.top() + ry)) / ry)
                 return d <= 1.0
             return QRect(s["r"]).contains(pos)
-        if k == "text":
+        if k in ("text", "redact"):
             return self._stamp_bbox(s).contains(pos)
         if k == "mosaic":
             bs = s["bs"]
@@ -551,7 +607,18 @@ class LongCanvas(QWidget):
             beautify.paint(p, self._base_pm, self._view_beauty, QSize(self._img_w, self._img_h))
             p.translate(self._view_offset)
         else:
-            p.drawPixmap(0, 0, self._base_pm)
+            dpr = self._effective_dpr()
+            phys_w = round(self.width() * dpr)
+            phys_h = round(self.height() * dpr)
+            if self._base_pm.width() == phys_w and self._base_pm.height() == phys_h:
+                # 1:1 物理像素精确对齐：禁用二次双线性过滤，保持 Lanczos/原生字面刀锋锐度
+                p.setRenderHint(QPainter.SmoothPixmapTransform, False)
+                pm_d = QPixmap(self._base_pm)
+                pm_d.setDevicePixelRatio(dpr)
+                p.drawPixmap(0, 0, pm_d)
+            else:
+                p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+                p.drawPixmap(QRectF(0, 0, self.width(), self.height()), self._base_pm, QRectF(self._base_pm.rect()))
             p.scale(self._k, self._k)
         for _i, s in enumerate(self.stamps):
             if _i == self._text_edit_idx and s["kind"] == "text":
@@ -1130,7 +1197,7 @@ class LongEditor(QWidget):
         self.resize(vw, vh)
         self.move(scr.center()-self.rect().center())
 
-        self.canvas = LongCanvas(arr, vw)
+        self.canvas = LongCanvas(arr, vw, dpr=(screen.devicePixelRatio() if screen else 1.0))
         self._plain_scale = self.canvas._k
         import beautify
         import screenshot_history as history
