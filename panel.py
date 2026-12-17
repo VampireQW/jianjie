@@ -760,8 +760,8 @@ class Panel(QWidget):
             self.setAttribute(Qt.WA_NoSystemBackground, True)
         else:
             self.setAttribute(Qt.WA_TranslucentBackground, True)
-        # R335：方案 C 左右 Bento 物理分舱黄金尺寸（696 × 540，50/50 对称分舱 + 零纵滚）
-        self.setFixedSize(696, 540 if not LITE else 348)
+        # R335：方案 C 左右 Bento 物理分舱黄金尺寸（696 × 558，50/50 对称分舱 + 零纵滚 + 精简版本底栏）
+        self.setFixedSize(696, 558 if not LITE else 366)
         self.setFocusPolicy(Qt.StrongFocus)
         self._edge_resizer = None
         self._hero_cards = {}
@@ -820,6 +820,10 @@ class Panel(QWidget):
                     font-family:'Segoe UI','Microsoft YaHei UI'; }}
         #footLbl {{ color:{t['tx3']}; font-size:11px;
                     font-family:'Segoe UI','Microsoft YaHei UI'; }}
+        #supportLink {{ background:transparent; color:{t['tx3']}; border:none;
+                        border-radius:5px; padding:1px 6px; font-size:11px;
+                        font-family:'Segoe UI','Microsoft YaHei UI'; }}
+        #supportLink:hover {{ background:{t['accent_soft_css']}; color:{t['accent']}; }}
         #storageCard {{ background:transparent; border:none; border-radius:{C.UI_RADIUS}px; }}
         #storagePath {{ font-size:12px; color:{t['tx2']};
                         font-family:'Segoe UI','Microsoft YaHei UI'; }}
@@ -936,11 +940,6 @@ class Panel(QWidget):
         self.storage_setup.setCursor(Qt.PointingHandCursor)
         self.storage_setup.clicked.connect(lambda: self.fire("save_dir", ""))
         row.addWidget(self.storage_setup)
-        self._ver_lbl = QLabel(f"v{C.APP_VERSION}")
-        self._ver_lbl.setObjectName("footLbl")
-        self._ver_lbl.setAttribute(Qt.WA_TransparentForMouseEvents)
-        row.addSpacing(8)
-        row.addWidget(self._ver_lbl)
         box.addLayout(row)
 
         self.storage_error = QLabel()
@@ -949,6 +948,23 @@ class Panel(QWidget):
         self.storage_error.setWordWrap(True)
         self.storage_error.hide()
         box.addWidget(self.storage_error)
+
+        meta_row = QHBoxLayout()
+        meta_row.setContentsMargins(0, 1, 0, 0)
+        meta_row.setSpacing(8)
+        self._ver_lbl = QLabel(f"v{C.APP_VERSION} · {C.APP_BUILD_ID}")
+        self._ver_lbl.setObjectName("footLbl")
+        self._ver_lbl.setAttribute(Qt.WA_TransparentForMouseEvents)
+        meta_row.addWidget(self._ver_lbl)
+        meta_row.addStretch(1)
+        self.support_btn = QPushButton("内测交流 / 支持简截")
+        self.support_btn.setObjectName("supportLink")
+        self.support_btn.setFocusPolicy(Qt.NoFocus)
+        self.support_btn.setCursor(Qt.PointingHandCursor)
+        self.support_btn.setToolTip("查看公众号更新交流群、早鸟支持计划与开源许可声明")
+        self.support_btn.clicked.connect(lambda: self.fire("about_support", ""))
+        meta_row.addWidget(self.support_btn)
+        box.addLayout(meta_row)
         lay.addWidget(self.storage_card)
 
         self.rows = []

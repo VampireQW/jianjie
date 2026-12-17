@@ -1312,6 +1312,7 @@ class _MonitorCornerChoice(QPushButton):
 
 class AppSettingsDialog(CardDialog):
     hotkeysRequested = Signal()
+    aboutSupportRequested = Signal()
     positionSelected = Signal(str)
     cursorSelected = Signal(str)
     autostartToggled = Signal(bool)
@@ -1498,6 +1499,43 @@ class AppSettingsDialog(CardDialog):
         self.set_cursor(settings.get("shot_cursor", "crosshair"))
 
         frame, about_group = section("关于与许可")
+        support_row = QHBoxLayout()
+        support_row.setSpacing(12)
+        stxt = QVBoxLayout()
+        stxt.setSpacing(2)
+        stxt.addWidget(QLabel("关于与支持简截", frame))
+        sdesc = QLabel(
+            f"关注公众号「{WECHAT_OA_NAME}」获取更新 · 了解 ¥29 早期共创支持计划",
+            frame,
+        )
+        sdesc.setWordWrap(True)
+        self._muted_labels.append(sdesc)
+        stxt.addWidget(sdesc)
+        support_row.addLayout(stxt, 1)
+        self.about_support_btn = QPushButton("打开", frame)
+        self.about_support_btn.setAutoDefault(False)
+        self.about_support_btn.setMinimumWidth(92)
+        self.about_support_btn.setCursor(Qt.PointingHandCursor)
+        self._fallback_about_dialog = None
+
+        def _open_about_support():
+            if self.receivers(self.aboutSupportRequested) > 0:
+                self.aboutSupportRequested.emit()
+                return
+            dlg = self._fallback_about_dialog
+            if dlg is None:
+                dlg = AboutSupportDialog(parent=self, theme=self._theme)
+                self._fallback_about_dialog = dlg
+            else:
+                dlg.apply_theme(self._theme)
+            dlg.show()
+            dlg.raise_()
+            dlg.activateWindow()
+
+        self.about_support_btn.clicked.connect(_open_about_support)
+        support_row.addWidget(self.about_support_btn, 0, Qt.AlignVCenter)
+        about_group.addLayout(support_row)
+
         notice_row = QHBoxLayout()
         notice_row.setSpacing(12)
         ntxt = QVBoxLayout()
@@ -1583,6 +1621,8 @@ class AppSettingsDialog(CardDialog):
             self.nudge_controls.apply_theme(self._theme)
         if getattr(self, "_notices_dialog", None) is not None:
             self._notices_dialog.apply_theme(self._theme)
+        if getattr(self, "_fallback_about_dialog", None) is not None:
+            self._fallback_about_dialog.apply_theme(self._theme)
         self._sync_ocr_pill_style()
 
     def _sync_ocr_pill_style(self):
@@ -1751,6 +1791,358 @@ class ThirdPartyNoticesDialog(CardDialog):
         """)
         if getattr(self, "_meta_lbl", None) is not None:
             self._meta_lbl.setStyleSheet(f"color:{t['tx3']};font-size:11px;background:transparent;")
+
+
+WECHAT_OA_NAME = "KY的效率箱"
+OFFICIAL_SITE_URL = "https://jianjie-4b7.pages.dev/"
+
+
+def resolve_wechat_oa_qr():
+    """查找本地随包或源码目录下的公众号二维码 assets/ui/wechat_oa_qr.png（不请求外网）。"""
+    import sys
+    rel = os.path.join("assets", "ui", "wechat_oa_qr.png")
+    candidates = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(os.path.join(meipass, rel))
+    try:
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        candidates.append(os.path.join(exe_dir, rel))
+    except Exception:
+        pass
+    candidates.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), rel))
+    seen = set()
+    for path in candidates:
+        norm = os.path.normcase(os.path.abspath(path))
+        if norm in seen:
+            continue
+        seen.add(norm)
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+class AboutSupportDialog(CardDialog):
+    """关于与支持简截：克制、零打扰的双栏卡片（左：免费更新与内测群；右：¥29 早期共创支持计划）。"""
+
+    def __init__(self, parent=None, theme="light", toast_cb=None):
+        self._toast_cb = toast_cb
+        self._notices_dialog = None
+        self._copy_reset_timer = None
+        super().__init__("盾", "关于与支持简截", f"v{C.APP_VERSION} · {C.APP_BUILD_ID}",
+                         on_top=True, parent=parent, theme=theme)
+        from polished_controls import crisp_window_shadow
+        crisp_window_shadow(self, self.body)
+        if hasattr(self, "_crisp_shadow"):
+            self._crisp_shadow.set_theme(self._theme)
+        self.setWindowModality(Qt.NonModal)
+        self.setFixedSize(760, 560)
+
+        # 顶部品牌头卡
+        self._brand_card = QFrame(self.body)
+        self._brand_card.setObjectName("aboutHeroCard")
+        bh = QHBoxLayout(self._brand_card)
+        bh.setContentsMargins(14, 11, 14, 11)
+        bh.setSpacing(12)
+
+        self._brand_icon = QLabel(self._brand_card)
+        self._brand_icon.setFixedSize(40, 40)
+        self._brand_icon.setAlignment(Qt.AlignCenter)
+        dpr = max(1.0, self.devicePixelRatioF())
+        icon_pm = C.app_icon(round(40 * dpr))
+        icon_pm.setDevicePixelRatio(dpr)
+        self._brand_icon.setPixmap(icon_pm)
+        bh.addWidget(self._brand_icon)
+
+        btxt = QVBoxLayout()
+        btxt.setSpacing(2)
+        btop = QHBoxLayout()
+        btop.setContentsMargins(0, 0, 0, 0)
+        btop.setSpacing(8)
+        self._brand_name = QLabel("简截 JianJie", self._brand_card)
+        btop.addWidget(self._brand_name)
+        self._brand_ver = QLabel(f"v{C.APP_VERSION} · {C.APP_BUILD_ID}", self._brand_card)
+        btop.addWidget(self._brand_ver)
+        btop.addStretch(1)
+        btxt.addLayout(btop)
+        self._brand_slogan = QLabel("把日常小麻烦，一件件做成顺手的小工具", self._brand_card)
+        btxt.addWidget(self._brand_slogan)
+        bh.addLayout(btxt, 1)
+        self.content_lay.addWidget(self._brand_card)
+
+        # 中部左右双栏
+        cols = QHBoxLayout()
+        cols.setSpacing(12)
+
+        # ---- 左栏：免费更新与内测群 ----
+        self._left_card = QFrame(self.body)
+        self._left_card.setObjectName("aboutColCard")
+        lv = QVBoxLayout(self._left_card)
+        lv.setContentsMargins(16, 14, 16, 14)
+        lv.setSpacing(10)
+
+        lhead = QHBoxLayout()
+        lhead.setContentsMargins(0, 0, 0, 0)
+        lhead.setSpacing(8)
+        self._left_title = QLabel("免费更新与内测群", self._left_card)
+        lhead.addWidget(self._left_title)
+        self._left_tag = QLabel("公众号", self._left_card)
+        lhead.addWidget(self._left_tag)
+        lhead.addStretch(1)
+        lv.addLayout(lhead)
+
+        # 本地二维码展示框（纯白底圆角，保障深色模式扫码成功率）
+        qr_wrap = QHBoxLayout()
+        qr_wrap.addStretch(1)
+        self._qr_frame = QFrame(self._left_card)
+        self._qr_frame.setObjectName("aboutQrFrame")
+        self._qr_frame.setFixedSize(166, 166)
+        qrl = QVBoxLayout(self._qr_frame)
+        qrl.setContentsMargins(9, 9, 9, 9)
+        qrl.setSpacing(0)
+        self._qr_lbl = QLabel(self._qr_frame)
+        self._qr_lbl.setFixedSize(148, 148)
+        self._qr_lbl.setAlignment(Qt.AlignCenter)
+        qr_path = resolve_wechat_oa_qr()
+        if qr_path:
+            pm = QPixmap(qr_path)
+            if not pm.isNull():
+                scaled = pm.scaled(round(148 * dpr), round(148 * dpr),
+                                   Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                scaled.setDevicePixelRatio(dpr)
+                self._qr_lbl.setPixmap(scaled)
+            else:
+                self._qr_lbl.setWordWrap(True)
+                self._qr_lbl.setText("二维码加载失败\n请替换\nassets/ui/wechat_oa_qr.png")
+        else:
+            self._qr_lbl.setWordWrap(True)
+            self._qr_lbl.setText("公众号二维码占位\n请替换本地文件：\nassets/ui/wechat_oa_qr.png")
+        qrl.addWidget(self._qr_lbl)
+        qr_wrap.addWidget(self._qr_frame)
+        qr_wrap.addStretch(1)
+        lv.addLayout(qr_wrap)
+
+        oa_row = QHBoxLayout()
+        oa_row.setSpacing(8)
+        self._oa_name_lbl = QLabel(f"公众号：{WECHAT_OA_NAME}", self._left_card)
+        oa_row.addWidget(self._oa_name_lbl, 1)
+        self._copy_oa_btn = QPushButton("复制公众号名", self._left_card)
+        self._copy_oa_btn.setObjectName("aboutSubBtn")
+        self._copy_oa_btn.setAutoDefault(False)
+        self._copy_oa_btn.setCursor(Qt.PointingHandCursor)
+        self._copy_oa_btn.clicked.connect(self._copy_oa_name)
+        oa_row.addWidget(self._copy_oa_btn)
+        lv.addLayout(oa_row)
+
+        self._left_desc = QLabel(
+            "扫码或微信搜一搜关注，回复【下载】获取最新更新，回复【进群】加入内测共创群提需求。",
+            self._left_card,
+        )
+        self._left_desc.setWordWrap(True)
+        lv.addWidget(self._left_desc)
+        lv.addStretch(1)
+        cols.addWidget(self._left_card, 10)
+
+        # ---- 右栏：¥29 早期共创支持计划 ----
+        self._right_card = QFrame(self.body)
+        self._right_card.setObjectName("aboutColCard")
+        rv = QVBoxLayout(self._right_card)
+        rv.setContentsMargins(16, 14, 16, 14)
+        rv.setSpacing(9)
+
+        rhead = QHBoxLayout()
+        rhead.setContentsMargins(0, 0, 0, 0)
+        rhead.setSpacing(8)
+        self._right_title = QLabel("¥29 早期共创支持计划", self._right_card)
+        rhead.addWidget(self._right_title)
+        self._right_tag = QLabel("限 100 席 · 完全自愿", self._right_card)
+        rhead.addWidget(self._right_tag)
+        rhead.addStretch(1)
+        rv.addLayout(rhead)
+
+        self._point_badges = []
+        self._point_labels = []
+        points = [
+            ("1", "现有基础功能承诺永久免费、无广告；"),
+            ("2", "早期支持优先用于购置 Windows 官方代码签名证书（消除未签名弹窗）；"),
+            ("3", "锁定未来 Pro 永久买断授权（正式版预计 ¥59-¥99，早鸟不补差价）；"),
+            ("4", "拥有 Pro 首批功能投票权（电影感录屏 Pro / 框选即 AI / 职场 SOP 与表格套件 / 搜图剪贴板与进阶 MCP）并附赠《效率与 MCP 配置速查手册》。"),
+        ]
+        for num, desc in points:
+            prow = QHBoxLayout()
+            prow.setContentsMargins(0, 0, 0, 0)
+            prow.setSpacing(8)
+            badge = QLabel(num, self._right_card)
+            badge.setFixedSize(19, 19)
+            badge.setAlignment(Qt.AlignCenter)
+            self._point_badges.append(badge)
+            prow.addWidget(badge, 0, Qt.AlignTop)
+            lbl = QLabel(desc, self._right_card)
+            lbl.setWordWrap(True)
+            self._point_labels.append(lbl)
+            prow.addWidget(lbl, 1)
+            rv.addLayout(prow)
+
+        rv.addStretch(1)
+        self._cta_box = QFrame(self._right_card)
+        self._cta_box.setObjectName("aboutCtaBox")
+        cl = QHBoxLayout(self._cta_box)
+        cl.setContentsMargins(11, 9, 11, 9)
+        cl.setSpacing(8)
+        self._cta_lbl = QLabel(
+            f"关注左侧公众号「{WECHAT_OA_NAME}」后，回复【早鸟】即可参与。",
+            self._cta_box,
+        )
+        self._cta_lbl.setWordWrap(True)
+        cl.addWidget(self._cta_lbl, 1)
+        rv.addWidget(self._cta_box)
+        cols.addWidget(self._right_card, 13)
+
+        self.content_lay.addLayout(cols, 1)
+
+        # 底栏
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        self._site_btn = QPushButton("访问官网", self.body)
+        self._site_btn.setObjectName("aboutLinkBtn")
+        self._site_btn.setAutoDefault(False)
+        self._site_btn.setCursor(Qt.PointingHandCursor)
+        self._site_btn.clicked.connect(self._open_official_site)
+        footer.addWidget(self._site_btn)
+
+        self._notice_btn = QPushButton("查看第三方开源许可声明", self.body)
+        self._notice_btn.setObjectName("aboutLinkBtn")
+        self._notice_btn.setAutoDefault(False)
+        self._notice_btn.setCursor(Qt.PointingHandCursor)
+        self._notice_btn.clicked.connect(self._open_notices)
+        footer.addWidget(self._notice_btn)
+
+        footer.addStretch(1)
+        self._close_ok_btn = QPushButton("关闭", self.body)
+        self._close_ok_btn.setObjectName("primary")
+        self._close_ok_btn.setAutoDefault(False)
+        self._close_ok_btn.setCursor(Qt.PointingHandCursor)
+        self._close_ok_btn.clicked.connect(self.accept)
+        footer.addWidget(self._close_ok_btn)
+        self.content_lay.addLayout(footer)
+
+        self.apply_theme(self._theme)
+
+    def _copy_oa_name(self):
+        cb = QGuiApplication.clipboard()
+        if cb is not None:
+            cb.setText(WECHAT_OA_NAME)
+        self._copy_oa_btn.setText("已复制 ✓")
+        if self._copy_reset_timer is None:
+            self._copy_reset_timer = QTimer(self)
+            self._copy_reset_timer.setSingleShot(True)
+            self._copy_reset_timer.timeout.connect(lambda: self._copy_oa_btn.setText("复制公众号名"))
+        self._copy_reset_timer.start(2200)
+        msg = f"已复制公众号名「{WECHAT_OA_NAME}」，打开微信搜一搜即可关注"
+        if callable(self._toast_cb):
+            try:
+                self._toast_cb(msg)
+            except Exception:
+                pass
+
+    def _open_official_site(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl(OFFICIAL_SITE_URL))
+
+    def _open_notices(self):
+        dlg = self._notices_dialog
+        if dlg is None:
+            dlg = ThirdPartyNoticesDialog(parent=self, theme=self._theme)
+            self._notices_dialog = dlg
+        else:
+            dlg.apply_theme(self._theme)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def apply_theme(self, theme="light"):
+        super().apply_theme(theme)
+        if not hasattr(self, "_brand_card"):
+            return
+        t = G.tokens(self._theme)
+        is_dark = t["is_dark"]
+        cta_bg = "rgba(59,130,246,24)" if is_dark else "rgba(37,99,235,16)"
+        cta_bd = "rgba(96,165,250,64)" if is_dark else "rgba(37,99,235,52)"
+        link_hv = "rgba(255,255,255,14)" if is_dark else "rgba(37,99,235,18)"
+        sub_bg = "rgba(255,255,255,16)" if is_dark else "#e6ecf7"
+        sub_hv = "rgba(255,255,255,26)" if is_dark else "#d6e0f0"
+        self.setStyleSheet(self._card_base_qss + f"""
+        QFrame#aboutHeroCard, QFrame#aboutColCard {{
+          background:{t['group_bg_css']};
+          border:1px solid {t['group_border_css']};
+          border-radius:10px;
+        }}
+        QFrame#aboutQrFrame {{
+          background:#ffffff;
+          border:1px solid {'rgba(255,255,255,40)' if is_dark else 'rgba(15,23,42,20)'};
+          border-radius:10px;
+        }}
+        QFrame#aboutCtaBox {{
+          background:{cta_bg};
+          border:1px solid {cta_bd};
+          border-radius:8px;
+        }}
+        QPushButton#aboutSubBtn {{
+          background:{sub_bg};
+          color:{t['tx']};
+          border:none;
+          border-radius:7px;
+          padding:5px 11px;
+          font-size:11.5px;
+          font-weight:600;
+        }}
+        QPushButton#aboutSubBtn:hover {{ background:{sub_hv}; }}
+        QPushButton#aboutLinkBtn {{
+          background:transparent;
+          color:{t['accent']};
+          border:none;
+          border-radius:7px;
+          padding:6px 10px;
+          font-size:12px;
+          font-weight:600;
+        }}
+        QPushButton#aboutLinkBtn:hover {{ background:{link_hv}; }}
+        """)
+        self._brand_name.setStyleSheet(f"color:{t['tx']};font-size:15px;font-weight:700;background:transparent;")
+        ver_bg = "rgba(255,255,255,14)" if is_dark else "#e8eef8"
+        self._brand_ver.setStyleSheet(
+            f"color:{t['tx2']};background:{ver_bg};border-radius:6px;padding:2px 8px;font-size:11px;font-weight:600;"
+        )
+        self._brand_slogan.setStyleSheet(f"color:{t['tx2']};font-size:12px;background:transparent;")
+        self._left_title.setStyleSheet(f"color:{t['tx']};font-size:13.5px;font-weight:700;background:transparent;")
+        self._right_title.setStyleSheet(f"color:{t['tx']};font-size:13.5px;font-weight:700;background:transparent;")
+        ltag_bg = "rgba(34,197,94,28)" if is_dark else "#dcfce7"
+        ltag_fg = "#86efac" if is_dark else "#15803d"
+        self._left_tag.setStyleSheet(
+            f"color:{ltag_fg};background:{ltag_bg};border-radius:6px;padding:2px 8px;font-size:11px;font-weight:600;"
+        )
+        rtag_bg = "rgba(59,130,246,32)" if is_dark else "#dbeafe"
+        rtag_fg = "#93c5fd" if is_dark else "#1d4ed8"
+        self._right_tag.setStyleSheet(
+            f"color:{rtag_fg};background:{rtag_bg};border-radius:6px;padding:2px 8px;font-size:11px;font-weight:600;"
+        )
+        self._qr_lbl.setStyleSheet("color:#475569;font-size:11px;background:transparent;")
+        self._oa_name_lbl.setStyleSheet(f"color:{t['tx']};font-size:13px;font-weight:700;background:transparent;")
+        self._left_desc.setStyleSheet(f"color:{t['tx2']};font-size:11.5px;line-height:1.45;background:transparent;")
+        bd_bg = "rgba(59,130,246,34)" if is_dark else "#dbeafe"
+        bd_fg = "#93c5fd" if is_dark else "#1d4ed8"
+        for b in self._point_badges:
+            b.setStyleSheet(
+                f"color:{bd_fg};background:{bd_bg};border-radius:9px;font-size:10.5px;font-weight:700;"
+            )
+        for lbl in self._point_labels:
+            lbl.setStyleSheet(f"color:{t['tx']};font-size:12px;background:transparent;")
+        self._cta_lbl.setStyleSheet(
+            f"color:{'#bfdbfe' if is_dark else '#1e40af'};font-size:12px;font-weight:600;background:transparent;"
+        )
+        if getattr(self, "_notices_dialog", None) is not None:
+            self._notices_dialog.apply_theme(self._theme)
 
 
 _PHONE_QR_SIDE = 128

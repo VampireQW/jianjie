@@ -598,6 +598,7 @@ class Controller(QObject):
         QApplication.instance().aboutToQuit.connect(self._shutdown_clip_cache)
         self._clip_win = None
         self._settings_dialog = None
+        self._about_dialog = None
         self._mirror_session = None
         self._mirror_dialog = None
         self._autostart_action = None
@@ -1106,7 +1107,8 @@ class Controller(QObject):
             self.dispatch(meth, arg)
             attributes = {"phone_receive": "_phone_dialog", "iphone_mirror": "_mirror_dialog",
                           "screenshot_history": "_screenshot_history_window",
-                          "settings": "_settings_dialog", "clip": "_clip_win", "calendar": "_cal",
+                          "settings": "_settings_dialog", "about_support": "_about_dialog",
+                          "clip": "_clip_win", "calendar": "_cal",
                           "todo": "_todo", "notes": "_notes",
                           "pomodoro": "_pomo", "fsearch": "_fswin", "netspeed": "_netspeed_w"}
             window = (getattr(self.tasks, "widget", None) if meth == "note" else
@@ -1584,6 +1586,7 @@ class Controller(QObject):
                                     else "已切换为光学柔光釉面（保留最高字体锐度）。")
 
         dialog.hotkeysRequested.connect(edit_hotkeys)
+        dialog.aboutSupportRequested.connect(self.about_support)
         dialog.positionSelected.connect(select_position)
         dialog.cursorSelected.connect(select_cursor)
         dialog.autostartToggled.connect(lambda on: self.set_autostart(on, dialog))
@@ -1601,6 +1604,37 @@ class Controller(QObject):
         dialog.activateWindow()
         if arg == "today_reminders":
             dialog.focus_nudges()
+
+    def about_support(self, arg=""):
+        dialog = self._about_dialog
+        if dialog is not None:
+            dialog.apply_theme(self.S.get("theme", "light"))
+            if dialog.isMinimized():
+                dialog.showNormal()
+            dialog.show()
+            dialog.raise_()
+            dialog.activateWindow()
+            return
+        dialog = W.AboutSupportDialog(
+            parent=self.panel,
+            theme=self.S.get("theme", "light"),
+            toast_cb=self.toast,
+        )
+        self._about_dialog = dialog
+
+        def _finished(_result):
+            if self._about_dialog is dialog:
+                self._about_dialog = None
+            dialog.deleteLater()
+
+        dialog.finished.connect(_finished)
+        area = self.panel.screen().availableGeometry()
+        x = area.left() + max(12, (area.width() - dialog.width()) // 2)
+        y = area.top() + max(12, (area.height() - dialog.height()) // 2)
+        dialog.move(x, y)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def set_autostart(self, on, dialog=None):
         ok, error = EX.autostart(on)
@@ -2186,6 +2220,7 @@ class Controller(QObject):
         self.panel.retheme()
         live_windows = (
             self._settings_dialog,
+            self._about_dialog,
             getattr(self, "_fswin", None),
             self._toast,
             self._shot_notify,
@@ -8128,6 +8163,7 @@ def main():
     ctl._autostart_action = auto_act
     auto_act.toggled.connect(ctl.set_autostart)
     menu.addAction(auto_act)
+    add("关于与支持简截…", lambda: ctl.about_support())
     menu.addSeparator()
     add("退出简截", app.quit)
     tray.setContextMenu(menu)
