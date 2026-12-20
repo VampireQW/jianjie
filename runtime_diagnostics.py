@@ -27,6 +27,9 @@ def record_failure(stage, error):
 
 
 def component_failure(error):
+    from component_download import ComponentDownloadError
+    if isinstance(error, ComponentDownloadError):
+        return str(error), False
     blocked = getattr(error, "winerror", None) in (225, 226)
     filename = str(getattr(error, "filename", "") or "").lower()
     if blocked:

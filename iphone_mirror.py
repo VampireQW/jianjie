@@ -11,7 +11,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-from urllib.parse import urlsplit
 import zipfile
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
@@ -20,7 +19,8 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialo
 
 import common as C
 import glass_ui as G
-from widgets import CardDialog, _WinHttpConnection
+from widgets import CardDialog
+from component_download import airplay_urls, component_archive
 from polished_controls import CrispLineEdit, SurfaceButton, SurfaceCheckBox, crisp_window_shadow
 from runtime_diagnostics import component_failure, record_failure
 from mirror_audio import audio_sink, enumerate_outputs, output_id, resolve_output
@@ -145,10 +145,6 @@ def install_runtime(archive, cancelled=None, progress=None):
             "files": {str(relative): item.file_size for item, relative in selected}
         }), encoding="utf-8")
     return root
-
-
-class _DownloadConnection(_WinHttpConnection):
-    _NO_PROXY = 4  # WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: use Windows proxy configuration.
 
 
 class MirrorSession(QObject):
@@ -346,17 +342,24 @@ class MirrorSession(QObject):
 
         def prepare():
             result = None
-            temporary = None
             try:
                 root, meta = component_dir(), metadata()
                 ready = root / "ready.json"
-                cached = json.loads(ready.read_text()) if not archive and ready.is_file() else {}
+                cached = {}
+                if not archive and ready.is_file():
+                    try:
+                        cached = json.loads(ready.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        pass
+                if not isinstance(cached, dict):
+                    cached = {}
+                files = cached.get("files")
                 if archive:
                     result = install_runtime(archive, self._cancel, self.progress.emit)
                 elif (cached.get("runtimeSha256") == meta["runtimeSha256"]
-                        and cached.get("files") and all(
+                        and isinstance(files, dict) and files and all(
                             (root / name).is_file() and (root / name).stat().st_size == size
-                            for name, size in cached["files"].items())):
+                            for name, size in files.items())):
                     ensure_receiver(root, meta)
                     for filename in ("manifest.json", "source.zip", "LICENSE"):
                         origin, target = bundled_dir() / filename, root / filename
@@ -364,34 +367,10 @@ class MirrorSession(QObject):
                             shutil.copy2(origin, target)
                     result = root
                 else:
-                    root.parent.mkdir(parents=True, exist_ok=True)
-                    fd, filename = tempfile.mkstemp(prefix=".airplay-download-", suffix=".zip",
-                                                    dir=root.parent)
-                    os.close(fd)
-                    temporary = Path(filename)
-                    url = urlsplit(meta["runtimeUrl"])
-                    connection = _DownloadConnection(url.hostname, 443, 20, True)
-                    try:
-                        connection.request("GET", url.path, headers={"User-Agent": "JianJie-AirPlay"})
-                        response = connection.getresponse()
-                        if response.status != 200:
-                            raise OSError("下载服务暂不可用，请重试或导入本地组件包。")
-                        received = 0
-                        with temporary.open("wb") as target:
-                            while not self._cancel.is_set():
-                                chunk = response.read(256 * 1024)
-                                if not chunk:
-                                    break
-                                target.write(chunk)
-                                received += len(chunk)
-                                if received > meta["runtimeBytes"]:
-                                    raise ValueError("组件包大小异常。")
-                                self.progress.emit(min(89, int(received * 89 / meta["runtimeBytes"])))
-                        if self._cancel.is_set():
-                            raise InterruptedError()
-                    finally:
-                        connection.close()
-                    result = install_runtime(temporary, self._cancel, self.progress.emit)
+                    with component_archive(root.parent, airplay_urls(meta), meta["runtimeBytes"],
+                                           meta["runtimeSha256"], self._cancel,
+                                           lambda done, total: self.progress.emit(done * 89 // total)) as package:
+                        result = install_runtime(package, self._cancel, self.progress.emit)
                 requested = self._options["audio_output"]
                 device, missing = "", False
                 if audio and requested and not self._cancel.is_set():
@@ -408,8 +387,6 @@ class MirrorSession(QObject):
                 record_failure("prepare", error)
                 result = _PreparationFailure(error)
             finally:
-                if temporary:
-                    temporary.unlink(missing_ok=True)
                 if not self._closing:
                     self.prepared.emit(generation, result)
 
@@ -1222,6 +1199,7 @@ class MirrorDialog(CardDialog):
         self._links_lbl.setText(
             f"<a href='network' style='color:{link_c};text-decoration:none;'>允许局域网连接</a>"
             f"　·　<a href='download' style='color:{link_c};text-decoration:none;'>组件下载</a>"
+            f"　·　<a href='backup-download' style='color:{link_c};text-decoration:none;'>备用下载</a>"
             f"　·　<a href='folder' style='color:{link_c};text-decoration:none;'>组件位置</a>"
         )
         idx_bg = "rgba(59,130,246,34)" if is_dark else "#dbeafe"
@@ -1524,6 +1502,8 @@ class MirrorDialog(CardDialog):
             component_dir().mkdir(parents=True, exist_ok=True)
             os.startfile(str(component_dir()))
         elif link == "download":
+            os.startfile(airplay_urls(metadata())[0])
+        elif link == "backup-download":
             os.startfile(metadata()["runtimeUrl"])
         elif link == "network":
             script = bundled_dir() / "configure_firewall.ps1"

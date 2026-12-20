@@ -35,10 +35,12 @@ from PySide6.QtWidgets import (
 
 import common as C
 import glass_ui as G
+from component_download import (OCR_MIRROR_URL, OCR_GITHUB_URL, OCR_RUNTIME_BYTES,
+                                OCR_RUNTIME_SHA256, component_archive)
 
 COMPONENT_SUBDIR = ("ocr", "rapidocr-1")
 WORKER_NAME = "ocr_worker.exe"
-DEFAULT_DOWNLOAD_URL = "https://github.com/VampireQW/jianjie/releases/latest/download/JianJie-OCR-Pack-v1.zip"
+DEFAULT_DOWNLOAD_URL = OCR_MIRROR_URL
 
 _OCR_BOXES_PS = r'''
 $ErrorActionPreference = 'Stop'
@@ -270,11 +272,14 @@ def install_component_archive(archive_path, progress=None, cancelled=None):
     archive = Path(archive_path)
     if not archive.is_file():
         raise FileNotFoundError("找不到所选的组件压缩包。")
-    _POOL.stop()
+    if archive.stat().st_size != OCR_RUNTIME_BYTES or _sha256(archive) != OCR_RUNTIME_SHA256:
+        raise ValueError("OCR 组件包校验失败，请使用简截发布的原始组件包。")
     root = component_dir()
     root.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".ocr-", dir=root.parent) as tmp:
-        staging = Path(tmp)
+        work = Path(tmp)
+        staging = work / "new"
+        staging.mkdir()
         with zipfile.ZipFile(archive, "r") as zf:
             members = [m for m in zf.infolist() if not m.is_dir()]
             if not members:
@@ -306,15 +311,26 @@ def install_component_archive(archive_path, progress=None, cancelled=None):
                     shutil.copyfileobj(src, out, 1024 * 1024)
                 if progress:
                     progress(int((idx + 1) * 95 / max(1, total)))
-        if root.exists():
-            shutil.rmtree(root, ignore_errors=True)
-        root.mkdir(parents=True, exist_ok=True)
-        for item in staging.iterdir():
-            dst = root / item.name
-            if item.is_dir():
-                shutil.copytree(item, dst, dirs_exist_ok=True)
-            else:
-                shutil.copy2(item, dst)
+        worker = staging / WORKER_NAME
+        if not worker.is_file() or worker.stat().st_size <= 1024 * 100:
+            raise ValueError("组件包中的 OCR 引擎不完整。")
+        # Do not remove a working component until extraction has finished.
+        # Hold the worker lock during the swap so recognition cannot reopen it.
+        with _POOL._lock:
+            if cancelled and cancelled.is_set():
+                raise InterruptedError("已取消安装")
+            _POOL._kill_locked()
+            backup = root.parent / (work.name + "-previous")
+            if root.exists():
+                os.replace(root, backup)
+            try:
+                os.replace(staging, root)
+            except OSError:
+                if backup.exists():
+                    os.replace(backup, root)
+                raise
+            if backup.exists():
+                shutil.rmtree(backup, ignore_errors=True)
         if progress:
             progress(100)
     if not is_pro_installed():
@@ -324,51 +340,16 @@ def install_component_archive(archive_path, progress=None, cancelled=None):
 
 def download_and_install(url=None, progress=None, cancelled=None):
     """通过系统 WinHTTP 下载高精度 OCR 组件包并原子安装。"""
-    from urllib.parse import urlsplit
-    from widgets import _WinHttpConnection
-
-    target_url = url or C.load_settings().get("ocr_component_url") or DEFAULT_DOWNLOAD_URL
+    preferred = url or C.load_settings().get("ocr_component_url")
+    legacy_url = "https://github.com/VampireQW/jianjie/releases/latest/download/JianJie-OCR-Pack-v1.zip"
+    if preferred in (legacy_url, OCR_GITHUB_URL):
+        preferred = None
+    sources = (DEFAULT_DOWNLOAD_URL, OCR_GITHUB_URL)
+    if preferred:
+        sources = (preferred, *sources)
     root = component_dir()
-    root.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".ocr-dl-", dir=root.parent) as tmp:
-        archive = Path(tmp) / "JianJie-OCR-Pack-v1.zip"
-        current = target_url
-        for _ in range(6):
-            sp = urlsplit(current)
-            if sp.scheme.lower() not in ("http", "https"):
-                raise ValueError("仅支持 HTTP/HTTPS 下载地址。")
-            conn = _WinHttpConnection(sp.hostname, sp.port or (443 if sp.scheme == "https" else 80),
-                                      https=(sp.scheme.lower() == "https"), timeout=30)
-            try:
-                path_q = (sp.path or "/") + (f"?{sp.query}" if sp.query else "")
-                conn.request("GET", path_q, headers={"User-Agent": f"JianJie/{C.APP_BUILD_ID}"})
-                resp = conn.getresponse()
-                if resp.status in (301, 302, 303, 307, 308):
-                    loc = resp.getheader("Location")
-                    if not loc:
-                        raise RuntimeError("下载重定向缺少目标地址。")
-                    current = loc
-                    continue
-                if resp.status != 200:
-                    raise RuntimeError(f"下载失败（HTTP {resp.status}），可改用“导入本地组件包”。")
-                total = int(resp.getheader("Content-Length") or 0)
-                done = 0
-                with archive.open("wb") as f:
-                    while True:
-                        if cancelled and cancelled.is_set():
-                            raise InterruptedError("已取消下载")
-                        chunk = resp.read(256 * 1024)
-                        if not chunk:
-                            break
-                        f.write(chunk)
-                        done += len(chunk)
-                        if progress and total > 0:
-                            progress(min(85, int(done * 85 / total)))
-                break
-            finally:
-                conn.close()
-        else:
-            raise RuntimeError("下载重定向次数过多。")
+    with component_archive(root.parent, sources, OCR_RUNTIME_BYTES, OCR_RUNTIME_SHA256,
+                           cancelled, (lambda done, total: progress(done * 85 // total)) if progress else None) as archive:
         return install_component_archive(
             archive,
             progress=(lambda p: progress(85 + int(p * 0.15))) if progress else None,

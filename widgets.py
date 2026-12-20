@@ -4044,6 +4044,26 @@ class _WinHttpResponse:
         self.status = status
         self._eof = False
 
+    def getheader(self, name, default=None):
+        """Read one response header, returning the default when it is absent."""
+        size = wintypes.DWORD()
+        query_custom = 65535  # WINHTTP_QUERY_CUSTOM
+        if not self._api.WinHttpQueryHeaders(self._request, query_custom, name,
+                                            None, ctypes.byref(size), None):
+            error = ctypes.get_last_error()
+            if error == 12150:  # ERROR_WINHTTP_HEADER_NOT_FOUND
+                return default
+            if error != 122:  # ERROR_INSUFFICIENT_BUFFER
+                raise _winhttp_error("WinHttpQueryHeaders")
+        if not size.value:
+            return default
+        buffer = ctypes.create_unicode_buffer((size.value + ctypes.sizeof(ctypes.c_wchar) - 1)
+                                              // ctypes.sizeof(ctypes.c_wchar))
+        if not self._api.WinHttpQueryHeaders(self._request, query_custom, name,
+                                            buffer, ctypes.byref(size), None):
+            raise _winhttp_error("WinHttpQueryHeaders")
+        return buffer.value
+
     def _read_chunk(self, size):
         if self._eof or size <= 0:
             return b""
