@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 
-from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QCursor, QGuiApplication, QImage, QIcon, QPixmap
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
@@ -29,6 +29,12 @@ def encode(value):
         return {'$point': [value.x(), value.y()]}
     if isinstance(value, (QRect, QRectF)):
         return {'$rect': [value.x(), value.y(), value.width(), value.height()]}
+    if isinstance(value, QImage):
+        import base64
+        buf = QBuffer()
+        buf.open(QIODevice.WriteOnly)
+        value.save(buf, 'PNG')
+        return {'$qimage': base64.b64encode(bytes(buf.data())).decode('ascii')}
     if isinstance(value, dict):
         return {str(key): encode(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
@@ -51,6 +57,13 @@ def decode(value, depth=0):
                     not isinstance(n, (int, float)) or not math.isfinite(n) or abs(n) > 10_000_000 for n in items):
                 raise ValueError('截图历史坐标无效。')
             return (QPoint if key == '$point' else QRect)(*[round(n) for n in items])
+        if set(value) == {'$qimage'} and isinstance(value['$qimage'], str):
+            import base64
+            raw = base64.b64decode(value['$qimage'].encode('ascii'))
+            img = QImage.fromData(raw, 'PNG')
+            if img.isNull():
+                raise ValueError('截图历史补丁图像无效。')
+            return img
         return {key: decode(item, depth + 1) for key, item in value.items()}
     if isinstance(value, list):
         return [decode(item, depth + 1) for item in value]

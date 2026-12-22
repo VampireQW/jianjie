@@ -49,7 +49,7 @@ _excludes = [
     "multiprocessing", "yaml", "charset_normalizer",
     "xml", "xmlrpc", "csv", "_pyrepl", "pydoc", "pydoc_data", "bdb", "cmd", "code",
 ]
-_hidden = ["psutil", "qrcode", "ocr_engine", "ocr_redact", "ocr_table", "clipboard_pro", "recorder_cinema"]
+_hidden = ["psutil", "qrcode", "ocr_engine", "ocr_redact", "ocr_table", "clipboard_pro", "recorder_cinema", "inpaint"]
 if LITE:
     _excludes += ["mss", "qrcode", "fsearch", "sqlite3", "recorder_mf", "iphone_mirror"]   # R120：fsearch 懒导入后 Lite 零引用面，sqlite3 仅它所引；cv2 两版同裁已入公共；recorder_mf 仅录屏用
     _hidden = ["psutil"]

@@ -18,14 +18,14 @@ from jj_variant import LITE          # R107 构建变体：轻量版裁 OCR/二�
 
 SEL_GREEN = "#22c55e"
 
-TOOL_LIST = ["select", "rect", "ellipse", "arrow", "pen", "marker", "text", "num", "mosaic", "high"]
+TOOL_LIST = ["select", "rect", "ellipse", "arrow", "pen", "marker", "text", "num", "mosaic", "erase", "high"]
 TOOL_NAMES = {"select": "选择/移动", "rect": "矩形", "ellipse": "椭圆", "arrow": "箭头", "pen": "画笔",
-              "marker": "荧光笔", "text": "文字", "num": "序号", "mosaic": "马赛克", "high": "高光"}
+              "marker": "荧光笔", "text": "文字", "num": "序号", "mosaic": "马赛克", "erase": "去水印", "high": "高光"}
 # R131 截图态工具快捷键：进入标注态后单键切换工具（可在主面板「快捷键设置」卡自定义）。
 # 默认避开 Ctrl+Z/Esc/Del/回车等既有键位；单字母无修饰。
 SHOT_TOOL_ACTIONS = [(t, TOOL_NAMES[t]) for t in TOOL_LIST]
 DEFAULT_SHOT_TOOL_KEYS = {"select": "V", "rect": "R", "ellipse": "O", "arrow": "A",
-                          "pen": "P", "marker": "E", "mosaic": "M", "text": "T",
+                          "pen": "P", "marker": "E", "mosaic": "M", "erase": "W", "text": "T",
                           "num": "N", "high": "H"}
 # R144 动作单键（用户点名「GIF、提取文字等那一排功能下面，仍然可以加上快捷键」）：标注态
 # 无修饰单键直触发动作，键位避开工具键 V/R/O/A/P/E/M/T/N/H；undo 沿用 Ctrl+Z 组合键不占单键；
@@ -294,9 +294,14 @@ class ToolPropsPop(QWidget):
         self._btn_text_background.setAccessibleName("文字底色")
         self._btn_text_background.setFocusPolicy(Qt.StrongFocus)
         self._btn_text_background.setProperty("keepsAnnotationEditor", True)
+        self._btn_erase_mode = _opt_btn(
+            "切换去水印模式：涂抹消除 / 框选消除（纯本地免费修复）",
+            lambda: self.ov._cycle_erase_mode())
+        self._btn_erase_mode.setText("涂抹消除")
         self._opt_widgets = {"arrow": (self._btn_arrow_style,),
                              "num": (self._btn_num_style, self._btn_num_start),
                              "high": (self._btn_high_shape,),
+                             "erase": (self._btn_erase_mode,),
                              "text": (self._btn_text_background,)}
         if not LITE and hasattr(overlay, "_run_auto_redact"):
             _scr_pop = getattr(overlay, "screen_", None)
@@ -337,7 +342,7 @@ class ToolPropsPop(QWidget):
     def set_tool(self, tool):
         """辐条内容随工具：聚光隐粗细/颜色；马赛克保留粗细+自动脱敏、隐颜色；选项区只亮当前工具。"""
         has_size = tool != "high"
-        has_color = tool not in ("high", "mosaic")
+        has_color = tool not in ("high", "mosaic", "erase")
         for _, b in self._size_dots:
             b.setVisible(has_size)
         self._color_sep.setVisible(has_size and has_color)
@@ -367,6 +372,7 @@ class ToolPropsPop(QWidget):
             b.setChecked(c == active_color)
         ov = self.ov
         self._btn_arrow_style.setText("锥" if getattr(ov, "cur_arrow_style", "line") == "solid" else "线")
+        self._btn_erase_mode.setText("框选消除" if getattr(ov, "cur_erase_mode", "brush") == "rect" else "涂抹消除")
         self._btn_num_style.setText(ov._num_label(0))
         self._btn_num_start.setText("起%d" % ov.cur_num_start)
         scr = getattr(ov, "screen_", None)
@@ -780,6 +786,7 @@ class ShotOverlay(QWidget):
         self.cur_num_start = 1             # 序号起始（1~9）
         
         self.cur_high_shape = "rect"       # 聚光形态：rect/ellipse
+        self.cur_erase_mode = "brush"      # 去水印模式：brush（涂抹消除）/ rect（框选消除）
         self.cur_arrow_style = "solid"    # R160：截图新箭头默认微信式实心锥形；仍可切回经典线箭
         self.cur_high_dim = HIGH_DIM_DEFAULT   # R102：聚光遮罩暗度（空处单击循环加深）
         self._nums = []          # 序号对象列表：{pt,text,color,r}；标号=顺序+1，删除后自动重排
@@ -1438,7 +1445,7 @@ class ShotOverlay(QWidget):
         self._place_props_pop()                      # R131 工具条移位则浮窗跟移
 
     # R134/R340：辐条服务的工具集（select 无属性不弹；mosaic 弹粗细+一键脱敏；high 弹形态选项、无粗细/颜色区）
-    _PROPS_TOOLS = ("rect", "ellipse", "arrow", "pen", "marker", "text", "num", "mosaic", "high")
+    _PROPS_TOOLS = ("rect", "ellipse", "arrow", "pen", "marker", "text", "num", "mosaic", "erase", "high")
 
     def _place_props_pop(self):
         """浮窗贴当前工具钮正下方（x 对钮中心钳屏）；工具条贴选区上方时浮窗仍向下展开。"""
@@ -1472,6 +1479,8 @@ class ShotOverlay(QWidget):
         for k in ("pt", "a", "b"):
             if k in s:
                 s[k] = QPoint(s[k])
+        if "img" in s and isinstance(s["img"], QImage):
+            s["img"] = QImage(s["img"])
         if "pts" in s:
             s["pts"] = [QPoint(p) for p in s["pts"]]
         if "tiles" in s:
@@ -1548,6 +1557,10 @@ class ShotOverlay(QWidget):
             return ("stroke", self.stroke_pts)
         if t == "mosaic":
             return ("mosaic", self._mosaic_tiles(self.stroke_pts))
+        if t == "erase":
+            if getattr(self, "cur_erase_mode", "brush") == "rect":
+                return ("erase_rect", self.stroke_pts[0], self.stroke_pts[-1])
+            return ("erase_brush", self.stroke_pts)
         if t == "high":
             r = QRect(self.stroke_pts[0], self.stroke_pts[-1]).normalized()
             if r.width() < 8 and r.height() < 8:
@@ -1594,6 +1607,8 @@ class ShotOverlay(QWidget):
         if t == "mosaic":
             tiles = self._mosaic_tiles(self.stroke_pts)
             return {"kind": "mosaic", "tiles": tiles, "bs": self._mosaic_bs()} if tiles else None
+        if t == "erase":
+            return self._build_inpaint_stamp(self.stroke_pts)
         r = QRect(self.stroke_pts[0], self.stroke_pts[-1]).normalized()
         if r.isNull():
             return None
@@ -1626,6 +1641,27 @@ class ShotOverlay(QWidget):
             for tx, ty, col in live[1]:
                 p.setBrush(QColor(col))
                 p.drawRect(tx, ty, bs, bs)
+        elif tag == "erase_brush":
+            pts = live[1]
+            rad = self._mosaic_brush_r()
+            p.save()
+            p.setOpacity(0.42)
+            p.setPen(QPen(QColor("#818cf8"), rad * 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            if len(pts) == 1:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor("#818cf8"))
+                p.drawEllipse(pts[0], rad, rad)
+            elif len(pts) > 1:
+                p.drawPath(self._smooth_path(pts))
+            p.restore()
+        elif tag == "erase_rect":
+            r = QRect(live[1], live[2]).normalized()
+            p.save()
+            p.setBrush(QColor(99, 102, 241, 65))
+            p.setPen(QPen(QColor("#818cf8"), 1.5, Qt.DashLine))
+            p.drawRect(r)
+            p.restore()
         elif tag in ("rect", "ellipse", "arrow", "high"):
             p.setPen(QPen(QColor(self.cur_color), self.cur_size + 1))
             p.setBrush(Qt.NoBrush)
@@ -1714,6 +1750,13 @@ class ShotOverlay(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(s.get("bg", "#ffffff")))
             p.drawRoundedRect(QRectF(s["r"]), 4, 4)
+        elif k == "inpaint":
+            img = s.get("img")
+            if img is not None and not img.isNull():
+                p.save()
+                p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+                p.drawImage(QRectF(s["r"]), img)
+                p.restore()
 
     def _high_dim_rect(self):
         """压暗覆盖范围（逻辑坐标）：截图侧＝全屏覆盖层；长图侧覆写为整图。"""
@@ -2072,6 +2115,47 @@ class ShotOverlay(QWidget):
         """马赛克笔刷半径（逻辑像素）：跟随粗细档位，一划覆盖成片而非 7px 细线。"""
         return 8 + self.cur_size * 4        # 细/中/粗 → 16/24/36
 
+    def _build_inpaint_stamp(self, pts):
+        """纯本地免费去水印：把涂抹路径或框选矩形送入多尺度修复引擎，返回可撤销的 inpaint 补丁对象。"""
+        if not pts or self.base_img is None or self.base_img.isNull():
+            return None
+        import inpaint as _inp
+        d = float(self.k or 1.0)
+        # 基于底图 + 已有去水印补丁合成当前干净画布，支持对同一区域连续补涂叠加
+        src = self.base_img.copy()
+        prev_patches = [s for s in self.stamps if s.get("kind") == "inpaint" and s.get("img") is not None]
+        if prev_patches:
+            cp = QPainter(src)
+            cp.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            for s in prev_patches:
+                lr = s["r"]
+                pr = QRectF(lr.left() * d, lr.top() * d, lr.width() * d, lr.height() * d)
+                cp.drawImage(pr, s["img"])
+            cp.end()
+
+        mode = getattr(self, "cur_erase_mode", "brush")
+        if mode == "rect":
+            r = QRect(pts[0], pts[-1]).normalized()
+            if r.width() < 4 or r.height() < 4:
+                return None
+            r_px = QRect(int(round(r.left() * d)), int(round(r.top() * d)),
+                         max(1, int(round(r.width() * d))), max(1, int(round(r.height() * d))))
+            roi_px, patch = _inp.inpaint_region(src, rect_px=r_px)
+        else:
+            pts_px = [(p.x() * d, p.y() * d) for p in pts]
+            rad_px = max(6, int(round(self._mosaic_brush_r() * d)))
+            roi_px, patch = _inp.inpaint_region(src, pts=pts_px, brush_radius_px=rad_px)
+
+        if roi_px is None or patch is None or patch.isNull():
+            return None
+        logic_r = QRect(
+            int(math.floor(roi_px.left() / d)),
+            int(math.floor(roi_px.top() / d)),
+            max(1, int(math.ceil(roi_px.width() / d))),
+            max(1, int(math.ceil(roi_px.height() / d))),
+        )
+        return {"kind": "inpaint", "r": logic_r, "img": patch}
+
     def _mosaic_bs(self):
         """马赛克网格边长（逻辑像素）：跟随粗细档位——细 8 / 中 12 / 粗 18。
         遮挡有效的充要条件：块度 ≥ 字高的 2/3（一个字摊不到两块，均色混合后笔画信息才被摧毁）。
@@ -2137,7 +2221,7 @@ class ShotOverlay(QWidget):
         k = s["kind"]
         if k == "text" and s.get("bg"):
             return _text_background_rect(s["r"], s["fs"])
-        if k in ("rect", "ellipse", "high", "text", "redact"):
+        if k in ("rect", "ellipse", "high", "text", "redact", "inpaint"):
             return QRect(s["r"])
         if k == "arrow":
             pts = [s["a"], s["b"]] + ([s["c"]] if s.get("c") is not None else [])   # R100：弯箭头包围盒并入控制点
@@ -2783,6 +2867,7 @@ class ShotOverlay(QWidget):
         self.tool_btns["num"].setToolTip("序号 · 点击落标，按住拖动，点 × 或右键删除（自动重排）")
         self.tool_btns["mosaic"].setToolTip(
             "马赛克 · 手动涂抹打码" if LITE else "马赛克 · 手动涂抹打码，选中后支持一键自动脱敏")
+        self.tool_btns["erase"].setToolTip("去水印 · 纯本地免费消除水印（支持涂抹与框选，可 Ctrl+Z 撤销）")
         for b in self.tool_btns.values():
             b._base_tip = b.toolTip()                      # R138：tooltip 快照——改键刷新防累积
         sep()
@@ -2936,6 +3021,11 @@ class ShotOverlay(QWidget):
             self.update()
         else:
             self.cur_arrow_style = "solid" if self.cur_arrow_style == "line" else "line"
+        self._refresh_prop_btns()
+
+    def _cycle_erase_mode(self):
+        """切换去水印模式：涂抹消除 / 框选消除。"""
+        self.cur_erase_mode = "rect" if getattr(self, "cur_erase_mode", "brush") == "brush" else "brush"
         self._refresh_prop_btns()
 
     def _selected_text(self):

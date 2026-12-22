@@ -94,6 +94,13 @@ def _draw(kind, p, c):
             p.setBrush(c)
             p.drawRect(QRectF(x, y, 6.8, 6.8))
         p.setOpacity(1.0)
+    elif kind == "erase":                           # 去水印 / 消除笔：斜置橡皮块 + 擦除基线
+        p.setPen(_pen(c, 1.85))
+        body = QPolygonF([QPointF(14.5, 4.2), QPointF(20.0, 9.7),
+                          QPointF(11.3, 18.4), QPointF(6.8, 18.4), QPointF(4.0, 15.6)])
+        p.drawPolygon(body)
+        p.drawLine(QPointF(9.6, 9.2), QPointF(15.1, 14.7))
+        p.drawLine(QPointF(11.0, 18.4), QPointF(20.2, 18.4))
     elif kind == "chevl":                          # 单左尖（上一月）：粗线折角，20px 下依然精神
         p.setPen(_pen(c, 2.3))
         p.drawLine(QPointF(15, 5.5), QPointF(9, 12))

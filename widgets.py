@@ -1795,6 +1795,7 @@ class ThirdPartyNoticesDialog(CardDialog):
 
 WECHAT_OA_NAME = "KY的效率箱"
 OFFICIAL_SITE_URL = "https://jianjie-4b7.pages.dev/"
+FEEDBACK_FORM_URL = "https://docs.qq.com/form/page/DY1pqck9pekF0eGJJ"
 
 
 def resolve_wechat_oa_qr():
@@ -1823,7 +1824,7 @@ def resolve_wechat_oa_qr():
 
 
 class AboutSupportDialog(CardDialog):
-    """关于与支持简截：克制、零打扰的双栏卡片（左：免费更新与内测群；右：¥29 早期共创支持计划）。"""
+    """关于与支持简截：克制、零打扰的双栏卡片（左：免费更新与问题反馈；右：¥29 早期共创支持计划）。"""
 
     def __init__(self, parent=None, theme="light", toast_cb=None):
         self._toast_cb = toast_cb
@@ -1874,7 +1875,7 @@ class AboutSupportDialog(CardDialog):
         cols = QHBoxLayout()
         cols.setSpacing(12)
 
-        # ---- 左栏：免费更新与内测群 ----
+        # ---- 左栏：免费更新与问题反馈 ----
         self._left_card = QFrame(self.body)
         self._left_card.setObjectName("aboutColCard")
         lv = QVBoxLayout(self._left_card)
@@ -1884,7 +1885,7 @@ class AboutSupportDialog(CardDialog):
         lhead = QHBoxLayout()
         lhead.setContentsMargins(0, 0, 0, 0)
         lhead.setSpacing(8)
-        self._left_title = QLabel("免费更新与内测群", self._left_card)
+        self._left_title = QLabel("免费更新与问题反馈", self._left_card)
         lhead.addWidget(self._left_title)
         self._left_tag = QLabel("公众号", self._left_card)
         lhead.addWidget(self._left_tag)
@@ -1935,7 +1936,7 @@ class AboutSupportDialog(CardDialog):
         lv.addLayout(oa_row)
 
         self._left_desc = QLabel(
-            "扫码或微信搜一搜关注，回复【下载】获取最新更新，回复【进群】加入内测共创群提需求。",
+            "扫码或搜一搜关注，回复【下载】获取最新更新；问题反馈与新功能建议，在公众号内反馈即可。",
             self._left_card,
         )
         self._left_desc.setWordWrap(True)
@@ -1990,7 +1991,7 @@ class AboutSupportDialog(CardDialog):
         cl.setContentsMargins(11, 9, 11, 9)
         cl.setSpacing(8)
         self._cta_lbl = QLabel(
-            f"关注左侧公众号「{WECHAT_OA_NAME}」后，回复【早鸟】即可参与。",
+            f"关注左侧公众号「{WECHAT_OA_NAME}」后，回复【早鸟】即可参与支持。",
             self._cta_box,
         )
         self._cta_lbl.setWordWrap(True)
@@ -2009,6 +2010,13 @@ class AboutSupportDialog(CardDialog):
         self._site_btn.setCursor(Qt.PointingHandCursor)
         self._site_btn.clicked.connect(self._open_official_site)
         footer.addWidget(self._site_btn)
+
+        self._feedback_btn = QPushButton("问题反馈与许愿", self.body)
+        self._feedback_btn.setObjectName("aboutLinkBtn")
+        self._feedback_btn.setAutoDefault(False)
+        self._feedback_btn.setCursor(Qt.PointingHandCursor)
+        self._feedback_btn.clicked.connect(self._open_feedback_form)
+        footer.addWidget(self._feedback_btn)
 
         self._notice_btn = QPushButton("查看第三方开源许可声明", self.body)
         self._notice_btn.setObjectName("aboutLinkBtn")
@@ -2049,6 +2057,11 @@ class AboutSupportDialog(CardDialog):
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
         QDesktopServices.openUrl(QUrl(OFFICIAL_SITE_URL))
+
+    def _open_feedback_form(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl(FEEDBACK_FORM_URL))
 
     def _open_notices(self):
         dlg = self._notices_dialog
@@ -3319,11 +3332,11 @@ CLIP_QSS = build_clip_qss("dark")
 
 
 class ClipHistoryWindow(QWidget):
-    """剪贴板历史 2.0：图片网格 + 文本/常用片段置顶 + 关键词秒搜 + Shift+Enter 纯文本粘贴 + 隐私应用过滤。"""
+    """剪贴板历史 2.1：图片与文本统一时间线混排、左键直接点击即复制、悬停浮显扩展操作、置顶常用片段与隐私过滤。"""
 
-    CARD = 148                               # 自适应卡片最小边长
-    MAX_CARD = 192                           # 少量记录不放大到占满整行
-    GAP = 6                                  # 卡片横纵间距（R178 收紧 10→6）
+    CARD = 148
+    MAX_CARD = 192
+    GAP = 7
 
     def __init__(self, history, on_pin=None, on_edit_text=None, on_edit_img=None,
                  on_delete=None, on_send=None, theme="dark",
@@ -3331,7 +3344,7 @@ class ClipHistoryWindow(QWidget):
         super().__init__(None)
         self._theme = "light" if theme == "light" else "dark"
         self.setWindowTitle(f"{C.APP_NAME} · 剪贴板历史")
-        self.resize(600, 560)
+        self.resize(560, 580)
         bl, self.cnt = _plugin_shell(self, "剪贴板历史", theme=self._theme)
         self.history = history
         self.text_store = text_store
@@ -3342,10 +3355,11 @@ class ClipHistoryWindow(QWidget):
         self.on_edit_img = on_edit_img
         self.on_delete = on_delete
         self.on_send = on_send
-        self.rows = []
-        self._mode = "img"
+        self.rows = []                  # 兼容引用：当前显示的图片卡片
+        self._all_cards = []
+        self._mode = "all"              # all | img | text | pinned
 
-        # 顶部控制栏：R339 分段轨道切页（图片 / 文本与常用）+ 搜索框 + 隐私监听状态 + 清空未置顶
+        # 顶部控制栏：分段筛选轨道（全部 / 图片 / 文字 / 置顶）+ 隐私监听 + 清空
         top_bar = QHBoxLayout()
         top_bar.setSpacing(8)
         self._tab_track = QFrame(self)
@@ -3353,38 +3367,27 @@ class ClipHistoryWindow(QWidget):
         tl = QHBoxLayout(self._tab_track)
         tl.setContentsMargins(3, 3, 3, 3)
         tl.setSpacing(3)
-        self.btn_tab_img = QPushButton("图片", self._tab_track)
-        self.btn_tab_img.setObjectName("clipSegTab")
-        self.btn_tab_img.setCheckable(True)
-        self.btn_tab_img.setFixedHeight(26)
-        self.btn_tab_img.setIconSize(QSize(13, 13))
-        self.btn_tab_img.setCursor(Qt.PointingHandCursor)
-        self.btn_tab_img.clicked.connect(lambda: self._switch_mode("img"))
-        self.btn_tab_text = QPushButton("文本与常用", self._tab_track)
-        self.btn_tab_text.setObjectName("clipSegTab")
-        self.btn_tab_text.setCheckable(True)
-        self.btn_tab_text.setFixedHeight(26)
-        self.btn_tab_text.setIconSize(QSize(13, 13))
-        self.btn_tab_text.setCursor(Qt.PointingHandCursor)
-        self.btn_tab_text.clicked.connect(lambda: self._switch_mode("text"))
-        tl.addWidget(self.btn_tab_img)
-        tl.addWidget(self.btn_tab_text)
+
+        self._tab_btns = {}
+        tab_specs = [("all", "全部"), ("img", "图片")]
+        if self.text_store is not None:
+            tab_specs += [("text", "文字"), ("pinned", "置顶")]
+        for key, label in tab_specs:
+            b = QPushButton(label, self._tab_track)
+            b.setObjectName("clipSegTab")
+            b.setCheckable(True)
+            b.setFixedHeight(26)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, k=key: self._switch_mode(k))
+            tl.addWidget(b)
+            self._tab_btns[key] = b
+        self.btn_tab_img = self._tab_btns["img"]
+        self.btn_tab_text = self._tab_btns.get("text", self._tab_btns["all"])
         top_bar.addWidget(self._tab_track)
-
-        self.search_edit = QLineEdit(self)
-        self.search_edit.setFixedHeight(32)
-        self.search_edit.setPlaceholderText("搜索文本片段…")
-        self.search_edit.setClearButtonEnabled(True)
-        self._search_act = self.search_edit.addAction(icons.lucide_icon("search", "#64748b", 13, sw=2.0), QLineEdit.LeadingPosition)
-        self.search_edit.textChanged.connect(self._refresh_text_list)
-        top_bar.addWidget(self.search_edit, 1)
-
-        self._top_spacer = QWidget(self)
-        self._top_spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
-        top_bar.addWidget(self._top_spacer, 1)
+        top_bar.addStretch(1)
 
         self.btn_pause = QPushButton("已暂停" if self._paused else "隐私监听", self)
-        self.btn_pause.setFixedHeight(32)
+        self.btn_pause.setFixedHeight(30)
         self.btn_pause.setIconSize(QSize(13, 13))
         self.btn_pause.setCheckable(True)
         self.btn_pause.setChecked(self._paused)
@@ -3394,70 +3397,51 @@ class ClipHistoryWindow(QWidget):
         top_bar.addWidget(self.btn_pause)
 
         self.btn_clear_text = QPushButton("清空", self)
-        self.btn_clear_text.setFixedHeight(32)
+        self.btn_clear_text.setFixedHeight(30)
         self.btn_clear_text.setIconSize(QSize(13, 13))
         self.btn_clear_text.setToolTip("清空未置顶的文本历史（保留已置顶常用片段）")
         self.btn_clear_text.setCursor(Qt.PointingHandCursor)
         self.btn_clear_text.clicked.connect(self._clear_unpinned_text)
+        self.btn_clear_text.setVisible(self.text_store is not None)
         top_bar.addWidget(self.btn_clear_text)
         bl.addLayout(top_bar)
 
-        # 图片视图（保持 R156 全部原有结构与冒烟兼容性）
+        # 搜索框（常驻，支持搜索文本正文或图片规格/时间）
+        self.search_edit = QLineEdit(self)
+        self.search_edit.setFixedHeight(32)
+        self.search_edit.setPlaceholderText("搜索剪贴板文字或图片规格…")
+        self.search_edit.setClearButtonEnabled(True)
+        self._search_act = self.search_edit.addAction(
+            icons.lucide_icon("search", "#64748b", 13, sw=2.0), QLineEdit.LeadingPosition)
+        self.search_edit.textChanged.connect(self._rebuild_feed)
+        bl.addWidget(self.search_edit)
+
+        # 统一图文混排流
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        body = QWidget()
-        self.body_lay = QVBoxLayout(body)
-        self.body_lay.setContentsMargins(0, 2, 2, 2)
-        self.body_lay.setSpacing(6)
-        self.empty = QLabel("暂无图片记录 · 截图与长截图会自动出现在这里")
+        self._feed_body = QWidget()
+        self.body_lay = QVBoxLayout(self._feed_body)
+        self.body_lay.setContentsMargins(0, 2, 2, 4)
+        self.body_lay.setSpacing(self.GAP)
+        self.empty = QLabel("暂无剪贴板记录 · 截图或复制文字会自动混排显示在这里")
         self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setWordWrap(True)
         self.body_lay.addWidget(self.empty)
-        self.grid_host = QWidget()
-        self.grid_host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
-        self.grid = QGridLayout(self.grid_host)
-        self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setSpacing(self.GAP)
-        self.grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        self._layout_signature = None
-        self._relayout_timer = QTimer(self)
-        self._relayout_timer.setSingleShot(True)
-        self._relayout_timer.timeout.connect(self._relayout)
-        self.scroll.viewport().installEventFilter(self)
-        self.body_lay.addWidget(self.grid_host)
-        self.scroll.setWidget(body)
+        self.scroll.setWidget(self._feed_body)
         self.scroll.viewport().setAutoFillBackground(False)
-        body.setAutoFillBackground(False)
+        self._feed_body.setAutoFillBackground(False)
         bl.addWidget(self.scroll, 1)
 
-        # 文本与常用片段视图（独立 QScrollArea）
-        self.text_scroll = QScrollArea()
-        self.text_scroll.setWidgetResizable(True)
-        self.text_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.text_body = QWidget()
-        self.text_lay = QVBoxLayout(self.text_body)
-        self.text_lay.setContentsMargins(0, 2, 2, 2)
-        self.text_lay.setSpacing(6)
-        self.text_scroll.setWidget(self.text_body)
-        self.text_scroll.viewport().setAutoFillBackground(False)
-        self.text_body.setAutoFillBackground(False)
-        bl.addWidget(self.text_scroll, 1)
-
-        self.hint = QLabel("点击复制 · Shift+点击 剥离格式纯文本复制 · 密码管理器自动忽略")
+        self.hint = QLabel("左键直接点击即复制 · 悬停显示编辑/钉图/置顶等操作 · Shift+点击纯文本复制")
         bl.addWidget(self.hint)
-        for e in list(history):
-            self._append_row(e, front=False)
-        self.body_lay.addStretch()
-        self._switch_mode(self._mode)
+
+        self._switch_mode("all")
         self.apply_theme(self._theme)
 
     def _sync_clip_icons(self):
         t = G.tokens(self._theme)
         is_dark = t["is_dark"]
-        img_col = ("#ffffff" if is_dark else "#1d4ed8") if self.btn_tab_img.isChecked() else t["tx2"]
-        txt_col = ("#ffffff" if is_dark else "#1d4ed8") if self.btn_tab_text.isChecked() else t["tx2"]
-        self.btn_tab_img.setIcon(icons.lucide_icon("image", img_col, 13, sw=2.0))
-        self.btn_tab_text.setIcon(icons.lucide_icon("file-text", txt_col, 13, sw=2.0))
         if self._paused:
             p_col = "#fbbf24" if is_dark else "#b45309"
             self.btn_pause.setIcon(icons.lucide_icon("pause", p_col, 13, sw=2.1))
@@ -3469,20 +3453,12 @@ class ClipHistoryWindow(QWidget):
             self._search_act.setIcon(icons.lucide_icon("search", t["tx3"], 13, sw=2.0))
 
     def _switch_mode(self, mode):
-        self._mode = "text" if (mode == "text" and self.text_store is not None) else "img"
-        is_text = (self._mode == "text")
-        self.btn_tab_img.setChecked(not is_text)
-        self.btn_tab_text.setChecked(is_text)
-        self.btn_tab_text.setVisible(self.text_store is not None)
-        self.search_edit.setVisible(is_text)
-        self._top_spacer.setVisible(not is_text)
-        self.btn_clear_text.setVisible(is_text)
-        self.scroll.setVisible(not is_text)
-        self.text_scroll.setVisible(is_text)
-        self._sync_clip_icons()
-        if is_text:
-            self._refresh_text_list()
-        self._recount()
+        if mode not in self._tab_btns:
+            mode = "all"
+        self._mode = mode
+        for k, btn in self._tab_btns.items():
+            btn.setChecked(k == mode)
+        self._rebuild_feed()
 
     def _on_pause_toggled(self, paused):
         self._paused = bool(paused)
@@ -3496,159 +3472,81 @@ class ClipHistoryWindow(QWidget):
         if self.text_store is None:
             return
         self.text_store.clear_unpinned()
-        self._refresh_text_list()
+        self._rebuild_feed()
         self._feedback("已清空未置顶文本，已置顶常用片段安全保留")
 
     def refresh_text_entries(self):
-        if self._mode == "text":
-            self._refresh_text_list()
-        else:
-            self._recount()
+        self._rebuild_feed()
 
-    def _refresh_text_list(self):
-        while self.text_lay.count():
-            it = self.text_lay.takeAt(0)
+    def prepend_entry(self, entry):
+        self._rebuild_feed()
+
+    def _collect_mixed_entries(self):
+        """合并图片与文本历史：置顶优先，其余严格按时间戳倒序混排。"""
+        q = self.search_edit.text().strip().lower()
+        mode = self._mode
+        merged = []
+
+        if mode in ("all", "img"):
+            for e in list(self.history):
+                if e.get("t") != "img":
+                    continue
+                if q:
+                    w, h = e.get("size", (0, 0))
+                    at_s = time.strftime("%m-%d %H:%M", time.localtime(e.get("at", 0)))
+                    hay = f"图片 image {w}x{h} {w}×{h} {at_s}".lower()
+                    if q not in hay:
+                        continue
+                merged.append((0, float(e.get("at", 0.0)), "img", e))
+
+        if self.text_store is not None and mode in ("all", "text", "pinned"):
+            for item in self.text_store.list_items(q, limit=80):
+                is_pin = bool(item.get("pinned"))
+                if mode == "pinned" and not is_pin:
+                    continue
+                merged.append((1 if is_pin else 0, float(item.get("at", 0.0)), "text", item))
+
+        merged.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        return merged
+
+    def _rebuild_feed(self):
+        # 清空旧卡片（保留 self.empty）
+        for card in self._all_cards:
+            card.setParent(None)
+            card.deleteLater()
+        self._all_cards.clear()
+        self.rows.clear()
+        while self.body_lay.count():
+            it = self.body_lay.takeAt(0)
             w = it.widget()
-            if w is not None:
+            if w is not None and w is not self.empty:
                 w.setParent(None)
                 w.deleteLater()
-        if self.text_store is None:
-            return
-        items = self.text_store.list_items(self.search_edit.text(), limit=80)
-        t = G.tokens(self._theme)
-        if not items:
-            lbl = QLabel("暂无文本记录 · 复制文字后自动出现（可置顶发票抬头、地址或常用话术）")
-            lbl.setAlignment(Qt.AlignCenter)
-            lbl.setWordWrap(True)
-            lbl.setStyleSheet(f"color:{t['tx3']};font-size:12.5px;padding:40px 16px;background:transparent;")
-            self.text_lay.addWidget(lbl)
+
+        entries = self._collect_mixed_entries()
+        self.body_lay.addWidget(self.empty)
+        if not entries:
+            if self.search_edit.text().strip():
+                self.empty.setText("未找到匹配的剪贴板记录")
+            elif self._mode == "pinned":
+                self.empty.setText("暂无置顶片段 · 悬停文字卡片点击图钉即可置顶常用内容")
+            elif self._mode == "img":
+                self.empty.setText("暂无图片记录 · 截图或复制图片会自动出现在这里")
+            else:
+                self.empty.setText("暂无剪贴板记录 · 截图或复制文字会自动混排显示在这里")
+            self.empty.show()
         else:
-            for item in items:
-                self.text_lay.addWidget(self._make_text_card(item))
-        self.text_lay.addStretch()
-        self._recount()
-
-    def _make_text_card(self, item):
-        t = G.tokens(self._theme)
-        is_dark = t["is_dark"]
-        pinned = bool(item.get("pinned"))
-        card = QFrame(self.text_body)
-        card.setObjectName("clipTextCard")
-        card.setCursor(Qt.PointingHandCursor)
-        c_bg = "#1c1e24" if is_dark else "#ffffff"
-        c_bd = (
-            ("rgba(96,165,250,56)" if is_dark else "rgba(37,99,235,52)")
-            if pinned else ("rgba(255,255,255,14)" if is_dark else "rgba(58,80,138,24)")
-        )
-        c_hv_bd = "rgba(96,165,250,110)" if is_dark else "rgba(37,99,235,96)"
-        card.setStyleSheet(
-            f"QFrame#clipTextCard{{background:{c_bg};border:1px solid {c_bd};border-radius:10px;}}"
-            f"QFrame#clipTextCard:hover{{border-color:{c_hv_bd};}}"
-        )
-        cl = QVBoxLayout(card)
-        cl.setContentsMargins(12, 10, 10, 9)
-        cl.setSpacing(7)
-        preview = " ".join((item["v"] or "").splitlines())
-        if len(preview) > 140:
-            preview = preview[:140] + "…"
-        lbl = QLabel(preview, card)
-        lbl.setWordWrap(True)
-        lbl.setStyleSheet(f"color:{t['tx']};font-size:12.5px;line-height:1.45;background:transparent;border:none;")
-        cl.addWidget(lbl)
-
-        foot = QHBoxLayout()
-        foot.setContentsMargins(0, 0, 0, 0)
-        foot.setSpacing(6)
-        if pinned:
-            pin_pill = QLabel("置顶", card)
-            p_fg = "#93c5fd" if is_dark else "#1d4ed8"
-            p_bg = "rgba(59,130,246,32)" if is_dark else "#dbeafe"
-            pin_pill.setStyleSheet(
-                f"color:{p_fg};background:{p_bg};border:none;border-radius:5px;"
-                f"padding:1px 6px;font-size:10.5px;font-weight:600;"
-            )
-            foot.addWidget(pin_pill)
-        at = time.strftime("%m-%d %H:%M", time.localtime(item.get("at", time.time())))
-        src = f" · {item['source']}" if item.get("source") else ""
-        meta = QLabel(f"{len(item['v'])} 字 · {at}{src}", card)
-        meta.setStyleSheet(f"color:{t['tx3']};font-size:11px;background:transparent;border:none;")
-        foot.addWidget(meta, 1)
-
-        btn_bg = "rgba(255,255,255,10)" if is_dark else "#eef3fc"
-        btn_hv = "rgba(255,255,255,22)" if is_dark else "#dfe9fb"
-        btn_bd = "rgba(255,255,255,14)" if is_dark else "rgba(58,80,138,20)"
-
-        def copy_plain():
-            import clipboard_pro
-            QGuiApplication.clipboard().setText(clipboard_pro.strip_plain_text(item["v"]))
-            self._feedback("已纯文本复制（已剥离所有网页/Word 格式）")
-
-        def toggle_pin():
-            self.text_store.set_pinned(item["id"], not pinned)
-            self._refresh_text_list()
-            self._feedback("已置顶常用片段" if not pinned else "已取消置顶")
-
-        def del_item():
-            self.text_store.delete_item(item["id"])
-            self._refresh_text_list()
-            self._feedback("已删除文本记录")
-
-        b_plain = QPushButton("纯文本", card)
-        b_plain.setFixedHeight(25)
-        b_plain.setIcon(icons.lucide_icon("copy", t["tx2"], 12, sw=2.0))
-        b_plain.setIconSize(QSize(12, 12))
-        b_plain.setToolTip("剥离所有字体与底色，以纯文本复制到剪贴板")
-        b_plain.setCursor(Qt.PointingHandCursor)
-        b_plain.setStyleSheet(
-            f"QPushButton{{background:{btn_bg};color:{t['tx2']};border:1px solid {btn_bd};border-radius:6px;"
-            f"padding:0 9px;font-size:11px;font-weight:500;}}"
-            f"QPushButton:hover{{background:{btn_hv};color:{t['tx']};}}"
-        )
-        b_plain.clicked.connect(copy_plain)
-        foot.addWidget(b_plain)
-
-        b_pin = QPushButton(card)
-        b_pin.setFixedSize(26, 25)
-        b_pin.setIcon(icons.lucide_icon("pin", t["accent"] if pinned else t["tx2"], 13, sw=2.0))
-        b_pin.setIconSize(QSize(13, 13))
-        b_pin.setToolTip("取消置顶" if pinned else "置顶为常用片段（清空时保留）")
-        b_pin.setCursor(Qt.PointingHandCursor)
-        pin_bg_cur = ("rgba(59,130,246,28)" if is_dark else "#dbeafe") if pinned else btn_bg
-        pin_bd_cur = ("rgba(96,165,250,64)" if is_dark else "rgba(37,99,235,44)") if pinned else btn_bd
-        b_pin.setStyleSheet(
-            f"QPushButton{{background:{pin_bg_cur};border:1px solid {pin_bd_cur};border-radius:6px;padding:0;}}"
-            f"QPushButton:hover{{background:{btn_hv};}}"
-        )
-        b_pin.clicked.connect(toggle_pin)
-        foot.addWidget(b_pin)
-
-        b_del = QPushButton(card)
-        b_del.setFixedSize(26, 25)
-        del_hv_bg = "rgba(239,68,68,28)" if is_dark else "#fee2e2"
-        del_hv_bd = "rgba(248,113,113,70)" if is_dark else "rgba(220,38,38,52)"
-        b_del.setIcon(icons.lucide_icon("trash-2", "#f87171" if is_dark else "#dc2626", 13, sw=2.0))
-        b_del.setIconSize(QSize(13, 13))
-        b_del.setToolTip("删除此条记录")
-        b_del.setCursor(Qt.PointingHandCursor)
-        b_del.setStyleSheet(
-            f"QPushButton{{background:{btn_bg};border:1px solid {btn_bd};border-radius:6px;padding:0;}}"
-            f"QPushButton:hover{{background:{del_hv_bg};border-color:{del_hv_bd};}}"
-        )
-        b_del.clicked.connect(del_item)
-        foot.addWidget(b_del)
-        cl.addLayout(foot)
-
-        def on_press(ev):
-            if ev.button() == Qt.LeftButton:
-                if ev.modifiers() & Qt.ShiftModifier:
-                    copy_plain()
+            self.empty.hide()
+            for _pin, _at, kind, payload in entries:
+                if kind == "img":
+                    card = _ClipCard(payload, self)
+                    self.rows.append(card)
                 else:
-                    QGuiApplication.clipboard().setText(item["v"])
-                    self._feedback("已复制文本 · Shift+点击可纯文本粘贴")
-            QFrame.mousePressEvent(card, ev)
-
-        card.mousePressEvent = on_press
-        return card
+                    card = _ClipTextCard(payload, self)
+                self._all_cards.append(card)
+                self.body_lay.addWidget(card)
+        self.body_lay.addStretch(1)
+        self._recount()
 
     def apply_theme(self, theme="dark"):
         self._theme = "light" if theme == "light" else "dark"
@@ -3656,12 +3554,11 @@ class ClipHistoryWindow(QWidget):
         is_dark = t["is_dark"]
         apply_plugin_shell_theme(self, self._theme)
         self.setStyleSheet(build_plugin_qss(self._theme) + build_clip_qss(self._theme))
-        # R339 分段轨道切页（与 iPhone 投屏 / 简截互传完全同源）
         if is_dark:
             self._tab_track.setStyleSheet(
                 "QFrame#clipTabTrack{background:rgba(255,255,255,10);border:1px solid rgba(255,255,255,16);border-radius:9px;}"
                 "QPushButton#clipSegTab{background:transparent;color:#9aa5b8;border:1px solid transparent;"
-                "border-radius:7px;padding:0 11px;font-size:12px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}"
+                "border-radius:7px;padding:0 10px;font-size:12px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}"
                 "QPushButton#clipSegTab:hover{background:rgba(255,255,255,14);color:#e2e8f0;}"
                 "QPushButton#clipSegTab:checked{background:rgba(59,130,246,56);color:#ffffff;"
                 "border:1px solid rgba(96,165,250,130);font-weight:600;}"
@@ -3670,7 +3567,7 @@ class ClipHistoryWindow(QWidget):
             self._tab_track.setStyleSheet(
                 "QFrame#clipTabTrack{background:rgba(226,234,248,210);border:1px solid rgba(58,80,138,24);border-radius:9px;}"
                 "QPushButton#clipSegTab{background:transparent;color:#475569;border:1px solid transparent;"
-                "border-radius:7px;padding:0 11px;font-size:12px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}"
+                "border-radius:7px;padding:0 10px;font-size:12px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}"
                 "QPushButton#clipSegTab:hover{background:rgba(255,255,255,155);color:#0b0f19;}"
                 "QPushButton#clipSegTab:checked{background:#ffffff;color:#1d4ed8;"
                 "border:1px solid rgba(37,99,235,76);font-weight:600;}"
@@ -3680,7 +3577,7 @@ class ClipHistoryWindow(QWidget):
         util_bd = "rgba(255,255,255,16)" if is_dark else "rgba(58,80,138,26)"
         self.btn_clear_text.setStyleSheet(
             f"QPushButton{{background:{util_bg};color:{t['tx2']};border:1px solid {util_bd};border-radius:8px;"
-            f"padding:0 11px;font-size:12px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}}"
+            f"padding:0 10px;font-size:12px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}}"
             f"QPushButton:hover{{background:{util_hv};color:{t['tx']};}}"
         )
         pause_fg = "#fbbf24" if is_dark else "#b45309"
@@ -3688,7 +3585,7 @@ class ClipHistoryWindow(QWidget):
         pause_bd = "rgba(245,158,11,96)" if is_dark else "rgba(217,119,6,84)"
         self.btn_pause.setStyleSheet(
             f"QPushButton{{background:{util_bg};color:{t['tx2']};border:1px solid {util_bd};border-radius:8px;"
-            f"padding:0 11px;font-size:12px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}}"
+            f"padding:0 10px;font-size:12px;font-weight:500;font-family:'Segoe UI','Microsoft YaHei UI';}}"
             f"QPushButton:hover{{background:{util_hv};color:{t['tx']};}}"
             f"QPushButton:checked{{background:{pause_bg};color:{pause_fg};border:1px solid {pause_bd};font-weight:600;}}"
         )
@@ -3697,7 +3594,7 @@ class ClipHistoryWindow(QWidget):
             f"border-radius:8px;padding:0 9px;font-size:12px;font-family:'Segoe UI','Microsoft YaHei UI';}}"
             f"QLineEdit:focus{{border-color:{t['accent']};}}"
         )
-        self.text_scroll.setStyleSheet(
+        self.scroll.setStyleSheet(
             "QScrollArea,QScrollArea>QWidget>QWidget{background:transparent;border:none;}"
             "QScrollBar:vertical{background:transparent;width:5px;}"
             f"QScrollBar::handle:vertical{{background:{t['scroll_handle']};border-radius:2px;min-height:28px;}}"
@@ -3705,163 +3602,258 @@ class ClipHistoryWindow(QWidget):
             "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:none;}"
         )
         self._sync_clip_icons()
-        self.empty.setStyleSheet(f"color:{t['tx3']};font-size:12.5px;padding:40px 0;background:transparent;")
+        self.empty.setStyleSheet(f"color:{t['tx3']};font-size:12.5px;padding:44px 16px;background:transparent;")
         self.hint.setStyleSheet(f"color:{t['tx3']};font-size:11.5px;background:transparent;")
-        for row in self.rows:
-            if hasattr(row, "apply_theme"):
-                row.apply_theme(self._theme)
-        if self._mode == "text":
-            self._refresh_text_list()
-
-    def _append_row(self, entry, front=True):
-        row = _ClipCard(entry, self)
-        if front:
-            self.rows.insert(0, row)
-        else:
-            self.rows.append(row)
-        self._relayout()
-        self._recount()
-
-    def prepend_entry(self, entry):
-        while len(self.rows) >= 10:
-            old = self.rows.pop()
-            old.setParent(None)
-            old.deleteLater()
-        self._append_row(entry, front=True)
-        while len(self.rows) > len(self.history):
-            old = self.rows.pop()
-            old.setParent(None)
-            old.deleteLater()
-        self._relayout()
-        self._recount()
-
-    def _cols_for_width(self, w):
-        return max(1, int((w + self.GAP) // (self.CARD + self.GAP)))
-
-    def _relayout(self):
-        margins = self.body_lay.contentsMargins()
-        width = max(1, self.scroll.viewport().width() - margins.left() - margins.right())
-        cols = self._cols_for_width(width)
-        side = min(self.MAX_CARD, max(self.CARD, (width - (cols - 1) * self.GAP) // cols))
-        signature = (cols, side, tuple(self.rows))
-        if signature == self._layout_signature:
-            return
-        self._layout_signature = signature
-        while self.grid.count():
-            self.grid.takeAt(0)
-        for i, row in enumerate(self.rows):
-            row.set_card_size(side)
-            self.grid.addWidget(row, i // cols, i % cols, Qt.AlignTop | Qt.AlignLeft)
-        self.grid.invalidate()
-        self.grid_host.updateGeometry()
-
-    def eventFilter(self, obj, ev):
-        if obj is self.scroll.viewport() and ev.type() == QEvent.Resize:
-            self._relayout_timer.start(0)
-        return super().eventFilter(obj, ev)
+        for card in self._all_cards:
+            if hasattr(card, "apply_theme"):
+                card.apply_theme(self._theme)
 
     def _recount(self):
-        tn = self.text_store.count_items("") if self.text_store is not None else 0
-        self.btn_tab_text.setText(f"文本与常用 ({tn})" if tn else "文本与常用")
-        if self._mode == "text" and self.text_store is not None:
-            q = self.search_edit.text().strip()
-            n = self.text_store.count_items(q) if q else tn
-            self.cnt.setText(f"{n} 条文本")
-        else:
-            self.cnt.setText(f"{len(self.rows)} 条")
-        self.empty.setVisible(not self.rows)
+        img_n = sum(1 for e in self.history if e.get("t") == "img")
+        txt_n = self.text_store.count_items("") if self.text_store is not None else 0
+        total = img_n + txt_n
+        self.cnt.setText(f"{len(self._all_cards)} / {total} 条" if self.search_edit.text().strip() or self._mode != "all" else f"{total} 条")
 
     def _feedback(self, text):
         self.hint.setText(text)
-        self.hint.setStyleSheet("color:#22c55e;font-size:11.5px;")
+        self.hint.setStyleSheet("color:#22c55e;font-size:11.5px;background:transparent;")
+
+
+class _ClipTextCard(QFrame):
+    """图文混排中的文本卡片：左键直接点击复制（Shift+点击纯文本），悬停在右下浮显操作按钮。"""
+
+    def __init__(self, item, win):
+        super().__init__(win._feed_body)
+        self.item = item
+        self.win = win
+        self.setObjectName("clipCard")
+        self.setCursor(Qt.PointingHandCursor)
+
+        cl = QVBoxLayout(self)
+        cl.setContentsMargins(12, 10, 12, 9)
+        cl.setSpacing(6)
+
+        preview = " ".join((item.get("v") or "").splitlines())
+        if len(preview) > 150:
+            preview = preview[:150] + "…"
+        self._txt_lbl = QLabel(preview, self)
+        self._txt_lbl.setWordWrap(True)
+        self._txt_lbl.setAttribute(Qt.WA_TransparentForMouseEvents)
+        cl.addWidget(self._txt_lbl)
+
+        foot = QHBoxLayout()
+        foot.setContentsMargins(0, 0, 0, 0)
+        foot.setSpacing(6)
+        self._pin_pill = None
+        if item.get("pinned"):
+            self._pin_pill = QLabel("置顶", self)
+            self._pin_pill.setAttribute(Qt.WA_TransparentForMouseEvents)
+            foot.addWidget(self._pin_pill)
+        at = time.strftime("%m-%d %H:%M", time.localtime(item.get("at", time.time())))
+        src = f" · {item['source']}" if item.get("source") else ""
+        self._meta_lbl = QLabel(f"文本 · {len(item.get('v') or '')} 字 · {at}{src}", self)
+        self._meta_lbl.setAttribute(Qt.WA_TransparentForMouseEvents)
+        foot.addWidget(self._meta_lbl, 1)
+        cl.addLayout(foot)
+
+        # 悬停浮显操作胶囊（右上绝对定位，平时隐藏，不占静态空间）
+        self.btns = QWidget(self)
+        self.btns.setObjectName("clipBtns")
+        bl = QHBoxLayout(self.btns)
+        bl.setContentsMargins(5, 3, 5, 3)
+        bl.setSpacing(2)
+        self.act_plain = self._mk_btn(bl, "copy", "纯文本复制（剥离网页/Word格式）", self._copy_plain)
+        self.act_pin = self._mk_btn(bl, "pin", "取消置顶" if item.get("pinned") else "置顶常用片段", self._toggle_pin)
+        self.act_del = self._mk_btn(bl, "x", "删除记录", self._del)
+        sh = QGraphicsDropShadowEffect(self.btns)
+        sh.setBlurRadius(12)
+        sh.setOffset(0, 2)
+        self.btns.setGraphicsEffect(sh)
+        self.btns.adjustSize()
+        self.btns.setVisible(False)
+        self.btns.raise_()
+        self.apply_theme(getattr(win, "_theme", "dark"))
+
+    def _mk_btn(self, bl, name, tip, fn):
+        b = QToolButton(self.btns)
+        b.setIconSize(QSize(13, 13))
+        b.setToolTip(tip)
+        b.setFixedSize(25, 25)
+        b.setCursor(Qt.PointingHandCursor)
+        b.clicked.connect(fn)
+        bl.addWidget(b)
+        return b
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self.btns.adjustSize()
+        self.btns.move(max(8, self.width() - self.btns.width() - 8), 8)
+
+    def enterEvent(self, ev):
+        self.btns.adjustSize()
+        self.btns.move(max(8, self.width() - self.btns.width() - 8), 8)
+        self.btns.setVisible(True)
+        self.btns.raise_()
+        super().enterEvent(ev)
+
+    def leaveEvent(self, ev):
+        self.btns.setVisible(False)
+        super().leaveEvent(ev)
+
+    def mousePressEvent(self, ev):
+        if ev.button() == Qt.LeftButton:
+            if ev.modifiers() & Qt.ShiftModifier:
+                self._copy_plain()
+            else:
+                QGuiApplication.clipboard().setText(self.item["v"])
+                self.win._feedback("已复制文本 · Shift+点击可纯文本粘贴")
+        super().mousePressEvent(ev)
+
+    def _copy_plain(self):
+        import clipboard_pro
+        QGuiApplication.clipboard().setText(clipboard_pro.strip_plain_text(self.item["v"]))
+        self.win._feedback("已纯文本复制（已剥离所有网页/Word 格式）")
+
+    def _toggle_pin(self):
+        if self.win.text_store is None:
+            return
+        new_pin = not bool(self.item.get("pinned"))
+        self.win.text_store.set_pinned(self.item["id"], new_pin)
+        self.win._rebuild_feed()
+        self.win._feedback("已置顶常用片段" if new_pin else "已取消置顶")
+
+    def _del(self):
+        if self.win.text_store is None:
+            return
+        self.win.text_store.delete_item(self.item["id"])
+        self.win._rebuild_feed()
+        self.win._feedback("已删除文本记录")
+
+    def apply_theme(self, theme="dark"):
+        t = G.tokens(theme)
+        is_dark = t["is_dark"]
+        pinned = bool(self.item.get("pinned"))
+        self._txt_lbl.setStyleSheet(f"color:{t['tx']};font-size:12.5px;line-height:1.45;background:transparent;border:none;")
+        self._meta_lbl.setStyleSheet(f"color:{t['tx3']};font-size:11px;background:transparent;border:none;")
+        if self._pin_pill is not None:
+            p_fg = "#93c5fd" if is_dark else "#1d4ed8"
+            p_bg = "rgba(59,130,246,32)" if is_dark else "#dbeafe"
+            self._pin_pill.setStyleSheet(
+                f"color:{p_fg};background:{p_bg};border:none;border-radius:5px;"
+                f"padding:1px 6px;font-size:10.5px;font-weight:600;"
+            )
+        fg = "#d1d7e4" if is_dark else "#1e293b"
+        danger = "#f87171" if is_dark else "#dc2626"
+        self.act_plain.setIcon(icons.lucide_icon("copy", fg, 13))
+        self.act_pin.setIcon(icons.lucide_icon("pin", t["accent"] if pinned else fg, 13))
+        self.act_del.setIcon(icons.lucide_icon("x", danger, 13))
+        eff = self.btns.graphicsEffect()
+        if isinstance(eff, QGraphicsDropShadowEffect):
+            eff.setColor(QColor(0, 0, 0, 120) if is_dark else QColor(15, 23, 42, 48))
+
 
 class _ClipCard(QFrame):
-    """R156 方形卡片（_ClipRow 行式退役）：图片尽量铺满卡片、规格信息叠在底部；
-    悬停时顶部居中浮出胶囊操作钮（复制/钉/编辑/删除，lucide 图标——R158 用户改口复制钮回归；
-    胶囊无描边、柔影悬浮感：1px 半透边高分屏发虚退役，R134/R141/R145 判例；📌 emoji 根治；
-    btn_name 显名机制退役回归系统 tooltip）。文本条目自 R68 起不入库，文本分支退役。"""
+    """图文混排中的图片宽卡：左缩略图 + 右规格时间；左键直接点击即复制图片，悬停浮显编辑/钉图/发手机/删除操作胶囊。"""
 
     def __init__(self, entry, win):
-        super().__init__(None)
+        super().__init__(win._feed_body)
         self.setObjectName("clipCard")
         self.entry = entry
         self.win = win
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedSize(ClipHistoryWindow.CARD, ClipHistoryWindow.CARD)
+        self.setFixedHeight(86)
+
         e = entry
-        at = time.strftime("%H:%M", time.localtime(e.get("at", time.time())))
+        at = time.strftime("%m-%d %H:%M", time.localtime(e.get("at", time.time())))
         img = self._preview_image()
-        preview_side = ClipHistoryWindow.MAX_CARD - 12
         self._preview_pixmap = QPixmap.fromImage(img.scaled(
-            QSize(preview_side, preview_side), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            QSize(216, 136), Qt.KeepAspectRatio, Qt.SmoothTransformation))
         width, height = e.get("size", (img.width(), img.height()))
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 6, 6, 6)
-        lay.setSpacing(0)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 8, 12, 8)
+        lay.setSpacing(12)
+
         self.thumb = QLabel(self)
         self.thumb.setObjectName("clipThumb")
         self.thumb.setAlignment(Qt.AlignCenter)
-        self.thumb.setFixedSize(136, 136)
-        self.thumb.setPixmap(self._preview_pixmap.scaled(
-            self.thumb.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.thumb.setFixedSize(108, 70)
+        self.thumb.setAttribute(Qt.WA_TransparentForMouseEvents)
+        if not self._preview_pixmap.isNull():
+            self.thumb.setPixmap(self._preview_pixmap.scaled(
+                QSize(102, 64), Qt.KeepAspectRatio, Qt.SmoothTransformation))
         lay.addWidget(self.thumb)
-        self.meta = QLabel(f"{width} × {height} px · {at}", self)
-        self.meta.setObjectName("clipMeta")
-        self.meta.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)   # 超长规格裁剪不撑卡
-        self.meta.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+
+        info_col = QVBoxLayout()
+        info_col.setContentsMargins(0, 2, 0, 2)
+        info_col.setSpacing(5)
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(6)
+        self._img_badge = QLabel("图片", self)
+        self._img_badge.setAttribute(Qt.WA_TransparentForMouseEvents)
+        top_row.addWidget(self._img_badge)
+        self._size_lbl = QLabel(f"{width} × {height} px", self)
+        self._size_lbl.setAttribute(Qt.WA_TransparentForMouseEvents)
+        top_row.addWidget(self._size_lbl, 1)
+        info_col.addLayout(top_row)
+
+        self.meta = QLabel(f"{at} · 左键点击直接复制", self)
+        self.meta.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.meta.setToolTip(f"{width} × {height} px · {at}")
-        self.meta.setGeometry(10, self.height() - 26, self.width() - 20, 16)
-        self.meta.raise_()
-        # 悬停浮钮：顶部居中胶囊（不进布局，绝对定位浮在缩略图上）
+        info_col.addWidget(self.meta)
+        info_col.addStretch(1)
+        lay.addLayout(info_col, 1)
+
+        # 悬停浮显扩展操作胶囊（编辑 / 钉图 / 发手机 / 删除；左键点击卡片本体即复制）
         self.btns = QWidget(self)
         self.btns.setObjectName("clipBtns")
         bl = QHBoxLayout(self.btns)
-        bl.setContentsMargins(5, 2, 5, 2)
-        bl.setSpacing(2)
-        self.act_copy = self._mk_btn(bl, "copy", "#c7ccd8", "复制", self._copy)   # R158 用户改口：复制钮回归
+        bl.setContentsMargins(6, 3, 6, 3)
+        bl.setSpacing(3)
+        self.act_edit = self._mk_btn(bl, "pencil", "#c7ccd8", "继续编辑标注", self._edit)
         self.act_pin = self._mk_btn(bl, "pin", "#c7ccd8", "钉住到桌面", self._pin)
-        self.act_edit = self._mk_btn(bl, "pencil", "#c7ccd8", "编辑", self._edit)
         if self.win.on_send:
             self.act_send = self._mk_btn(bl, "smartphone", C.DARK["tx"], "发送到手机", self._send)
             self.act_send.setAccessibleName("发送到手机")
-        self.act_del = self._mk_btn(bl, "x", "#f87171", "删除记录", self._del)   # 危险语义色常态浅红
-        if self.win.on_send:
-            for button in self.btns.findChildren(QToolButton):
-                button.setFixedSize(24, 24)
-        _bs = QGraphicsDropShadowEffect(self.btns)      # R158：柔影悬浮感替 1px 描边（描边高分屏发虚）
+        self.act_del = self._mk_btn(bl, "x", "#f87171", "删除记录", self._del)
+        _bs = QGraphicsDropShadowEffect(self.btns)
         _bs.setBlurRadius(12)
         _bs.setOffset(0, 2)
         _bs.setColor(QColor(0, 0, 0, 120))
         self.btns.setGraphicsEffect(_bs)
         self.btns.adjustSize()
-        self.btns.move((self.width() - self.btns.width()) // 2, 8)
-        self.btns.setVisible(False)                     # 悬停才浮出
+        self.btns.setVisible(False)
         self.btns.raise_()
         self.apply_theme(getattr(win, "_theme", "dark"))
 
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self.btns.adjustSize()
+        self.btns.move(max(8, self.width() - self.btns.width() - 10),
+                       (self.height() - self.btns.height()) // 2)
+
     def apply_theme(self, theme="dark"):
-        is_dark = (theme != "light")
+        t = G.tokens(theme)
+        is_dark = t["is_dark"]
         fg = "#d1d7e4" if is_dark else "#1e293b"
         danger = "#f87171" if is_dark else "#dc2626"
-        self.act_copy.setIcon(icons.lucide_icon("copy", fg, 13))
-        self.act_pin.setIcon(icons.lucide_icon("pin", fg, 13))
+        b_fg = "#93c5fd" if is_dark else "#1d4ed8"
+        b_bg = "rgba(59,130,246,30)" if is_dark else "#dbeafe"
+        self._img_badge.setStyleSheet(
+            f"color:{b_fg};background:{b_bg};border:none;border-radius:5px;"
+            f"padding:1px 6px;font-size:10.5px;font-weight:600;"
+        )
+        self._size_lbl.setStyleSheet(f"color:{t['tx']};font-size:12.5px;font-weight:600;background:transparent;")
+        self.meta.setStyleSheet(f"color:{t['tx3']};font-size:11px;background:transparent;")
         self.act_edit.setIcon(icons.lucide_icon("pencil", fg, 13))
+        self.act_pin.setIcon(icons.lucide_icon("pin", fg, 13))
         if hasattr(self, "act_send"):
             self.act_send.setIcon(icons.lucide_icon("smartphone", fg, 13))
         self.act_del.setIcon(icons.lucide_icon("x", danger, 13))
         eff = self.btns.graphicsEffect()
         if isinstance(eff, QGraphicsDropShadowEffect):
             eff.setColor(QColor(0, 0, 0, 120) if is_dark else QColor(15, 23, 42, 48))
-
-    def set_card_size(self, side):
-        if side == self.width() and side == self.height():
-            return
-        self.setFixedSize(side, side)
-        self.thumb.setFixedSize(side - 12, side - 12)
-        self.thumb.setPixmap(self._preview_pixmap.scaled(
-            self.thumb.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        self.meta.setGeometry(10, side - 26, side - 20, 16)
-        self.btns.move((side - self.btns.width()) // 2, 8)
 
     def _mk_btn(self, bl, name, color, tip, fn):
         b = QToolButton(self.btns)
@@ -3896,8 +3888,7 @@ class _ClipCard(QFrame):
 
     def _preview_image(self):
         value = self.entry["v"]
-        preview_side = ClipHistoryWindow.MAX_CARD - 12
-        preview_size = QSize(preview_side, preview_side)
+        preview_size = QSize(216, 136)
         if isinstance(value, str):
             if self.entry.get("phone_original"):
                 from phone_receive import read_phone_image
@@ -3915,7 +3906,11 @@ class _ClipCard(QFrame):
         return self._image()
 
     def enterEvent(self, ev):
+        self.btns.adjustSize()
+        self.btns.move(max(8, self.width() - self.btns.width() - 10),
+                       (self.height() - self.btns.height()) // 2)
         self.btns.setVisible(True)
+        self.btns.raise_()
         super().enterEvent(ev)
 
     def leaveEvent(self, ev):
@@ -3960,13 +3955,8 @@ class _ClipCard(QFrame):
             w.history.remove(self.entry)
         if w.on_delete:
             w.on_delete(self.entry)
-        if self in w.rows:
-            w.rows.remove(self)
-        self.setParent(None)
-        self.deleteLater()
-        w._relayout()
-        w._recount()
-        w._feedback("已删除该条记录")
+        w._rebuild_feed()
+        w._feedback("已删除图片记录")
 
 
 # ---------- 网速（psutil 实时字节差分 + 本次会话累计） ----------

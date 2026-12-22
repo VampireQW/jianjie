@@ -28,12 +28,11 @@ G3 = "系统"
 # (group, name, glyph, bg, desc, hotkey, controller_method)
 ACTIONS_FULL = [
     (G1, "截图", "截", "#2563eb", "框选 · 标注 · 美化导出", "A", "shot"),
-    (G1, "截图历史", "图", "#6366f1", "原图与标注 · 随时继续编辑", None, "screenshot_history"),
     (G1, "长截图", "长", "#059669", "纵向长页与横向表格拼接", "S", "long"),
     (G1, "录屏", "录", "#0ea5e9", "选区 MP4 · 60 fps", "R", "rec"),
     (G1, "屏幕取色", "色", "#c026d3", "放大镜像素取色 · 色值入板", "C", "colorpick"),
-    (G1, "提取文字", "文", "#d97706", "Windows 离线 OCR", "O", "ocr"),
-    (G1, "剪贴板历史", "贴", "#64748b", "最近复制记录", None, "clip"),
+    (G1, "提取文字", "文", "#d97706", "离线 OCR / 表格提取", "O", "ocr"),
+    (G1, "剪贴板历史", "贴", "#6366f1", "图文混排 · 点击即复制", None, "clip"),
     (G1, "简捷互传", "传", C.UI_BADGE_TO, "手机与电脑 · 图片 / 文字 / 文件", None, "phone_receive"),
     (G1, "iPhone 投屏", "投", "#6366f1", "AirPlay · 手机画面与声音", None, "iphone_mirror"),
     (G1, "一键快剪", "剪", "#ea580c", "按秒截取视频片段", None, "trim"),
@@ -48,7 +47,7 @@ ACTIONS_FULL = [
     (G3, "快速回桌", "桌", "#8b5cf6", "模拟 Win+D", "W", "showdesk"),
 ]
 
-_ACTIONS_LITE_KEEP = {"截图", "长截图", "截图历史"}
+_ACTIONS_LITE_KEEP = {"截图", "长截图"}
 ACTIONS = ([a for a in ACTIONS_FULL if a[0] == G3 or a[1] in _ACTIONS_LITE_KEEP]
            if LITE else ACTIONS_FULL)
 
@@ -63,9 +62,9 @@ ACT_LUCIDE = {
 
 _HERO_METHS = ("shot", "long", "rec")
 _HERO_ICONS = {"shot": "capture-lens", "long": "scroll-tall", "rec": "cam-rec"}
-# R335 方案 C：左右 Bento 物理分舱（左：图像与媒体 2×3 | 右上：多端互联 2×1 | 右下：桌面效率 2×2）
+# R335 方案 C：左右 Bento 物理分舱（左：图像与媒体 1 宽卡+2×2 | 右上：多端互联 2×1 | 右下：桌面效率 2×2）
 _BENTO_MEDIA_METHS = (
-    "screenshot_history", "clip",
+    "clip",
     "colorpick", "ocr",
     "imgedit", "trim",
 )
@@ -538,18 +537,21 @@ class _BentoSectionHeader(QWidget):
 class _SculptedToolTile(QFrame):
     """第二层内：Bento 分类按键（8.5px 圆角 + 7px 图标章 + 120ms 悬停平滑 + 键盘焦点）。"""
 
-    def __init__(self, panel, name, meth, color_hex, desc, hk, height=46):
+    def __init__(self, panel, name, meth, color_hex, desc, hk, height=46, wide_sub="", wide_shortcut=""):
         super().__init__()
         self._panel = panel
         self._name = name
         self._meth = meth
         self._color = color_hex
+        self._wide_sub = wide_sub
+        self._wide_shortcut = wide_shortcut
         self.setObjectName("actBlock")
         self.setFixedHeight(height)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor)
         self.setMouseTracking(True)
-        self.setToolTip(f"{name}（{desc}）" + (f" · 直达 {hk}" if hk else ""))
+        tip_hk = wide_shortcut or (f"直达 {hk}" if hk else "")
+        self.setToolTip(f"{name}（{desc}）" + (f" · {tip_hk}" if tip_hk else ""))
         self._down = False
         self._kbd_focused = False
         self._ha = _HoverAnim(self, 120)
@@ -558,6 +560,10 @@ class _SculptedToolTile(QFrame):
         self._em.setProperty("lucide", "true")
         self._em.setPixmap(icons.lucide(ACT_LUCIDE.get(meth, "scissors"), color_hex, 16))
         self._em.hide()
+
+    def set_shortcut(self, text):
+        self._wide_shortcut = text or ""
+        self.update()
 
     def set_kbd_focused(self, on):
         on = bool(on)
@@ -622,11 +628,35 @@ class _SculptedToolTile(QFrame):
                           _MEDALLION_MAP.get(self._meth, "slate"),
                           icon_size=14, dpr=dpr, hovered=ht > 0.35, crystal_light=not t["is_dark"])
 
-        f = G.crisp_font(13, QFont.Normal)
-        p.setFont(f)
-        p.setPen(QColor(t["tx"]))
-        p.drawText(QRectF(round(med.right() + 9), r.top(), r.right() - med.right() - 15, r.height()),
-                   Qt.AlignVCenter | Qt.AlignLeft, self._name)
+        if self._wide_sub:
+            pill_w = 0
+            if self._wide_shortcut:
+                fk = G.crisp_font(10.5, QFont.DemiBold, latin=True)
+                p.setFont(fk)
+                pill_w = QFontMetrics(fk).horizontalAdvance(self._wide_shortcut) + 12
+                pill = QRectF(round(r.right() - 10 - pill_w), round(r.center().y() - 10), pill_w, 20)
+                p.setBrush(QColor(255, 255, 255, 16) if t["is_dark"] else QColor(37, 99, 235, 16))
+                p.setPen(QPen(QColor(255, 255, 255, 26) if t["is_dark"] else QColor(37, 99, 235, 36), 1.0))
+                p.drawRoundedRect(pill, 5, 5)
+                p.setPen(QColor(t["tx2"]) if t["is_dark"] else QColor(t["accent"]))
+                p.drawText(pill, Qt.AlignCenter, self._wide_shortcut)
+            text_w = max(40, r.right() - med.right() - 18 - (pill_w + 8 if pill_w else 0))
+            ft = G.crisp_font(13, QFont.DemiBold)
+            p.setFont(ft)
+            p.setPen(QColor(t["tx"]))
+            p.drawText(QRectF(round(med.right() + 10), round(r.center().y() - 17), text_w, 18),
+                       Qt.AlignVCenter | Qt.AlignLeft, self._name)
+            fs = G.crisp_font(10.5, QFont.Normal)
+            p.setFont(fs)
+            p.setPen(QColor(t["tx3"]))
+            p.drawText(QRectF(round(med.right() + 10), round(r.center().y() + 1), text_w, 16),
+                       Qt.AlignVCenter | Qt.AlignLeft, self._wide_sub)
+        else:
+            f = G.crisp_font(13, QFont.Normal)
+            p.setFont(f)
+            p.setPen(QColor(t["tx"]))
+            p.drawText(QRectF(round(med.right() + 9), r.top(), r.right() - med.right() - 15, r.height()),
+                       Qt.AlignVCenter | Qt.AlignLeft, self._name)
 
         if self._kbd_focused:
             G.paint_focus_ring(p, r, 8.5, is_dark=t["is_dark"], dpr=dpr)
@@ -957,11 +987,11 @@ class Panel(QWidget):
         self._ver_lbl.setAttribute(Qt.WA_TransparentForMouseEvents)
         meta_row.addWidget(self._ver_lbl)
         meta_row.addStretch(1)
-        self.support_btn = QPushButton("内测交流 / 支持简截")
+        self.support_btn = QPushButton("更新反馈 / 支持简截")
         self.support_btn.setObjectName("supportLink")
         self.support_btn.setFocusPolicy(Qt.NoFocus)
         self.support_btn.setCursor(Qt.PointingHandCursor)
-        self.support_btn.setToolTip("查看公众号更新交流群、早鸟支持计划与开源许可声明")
+        self.support_btn.setToolTip("查看公众号更新、问题反馈问卷、早鸟支持计划与开源许可声明")
         self.support_btn.clicked.connect(lambda: self.fire("about_support", ""))
         meta_row.addWidget(self.support_btn)
         box.addLayout(meta_row)
@@ -988,16 +1018,19 @@ class Panel(QWidget):
     def _hero_shortcut(self, meth):
         hk = self.S.get("hotkeys", {})
         if isinstance(hk, dict):
-            hk_key = {"shot": "shot", "long": "longshot", "rec": "rec"}.get(meth)
+            hk_key = {"shot": "shot", "long": "longshot", "rec": "rec", "clip": "clip"}.get(meth)
             if hk_key and hk.get(hk_key):
                 return hk[hk_key]
-        key_map = {"shot": "hotkey_shot", "long": "hotkey_long", "rec": "hotkey_rec"}
+        key_map = {"shot": "hotkey_shot", "long": "hotkey_long", "rec": "hotkey_rec", "clip": "hotkey_clip"}
         k = key_map.get(meth)
         return self.S.get(k, C.DEFAULTS.get(k, "")) if k else ""
 
     def refresh_hotkeys(self):
         for meth, card in self._hero_cards.items():
             card.set_shortcut(self._hero_shortcut(meth))
+        clip_card = self._card_by_meth.get("clip")
+        if clip_card is not None and hasattr(clip_card, "set_shortcut"):
+            clip_card.set_shortcut(self._hero_shortcut("clip"))
 
     def refresh(self):
         while self.body_lay.count():
@@ -1060,7 +1093,7 @@ class Panel(QWidget):
         connect_items = [by_meth[m] for m in _BENTO_CONNECT_METHS if m in by_meth]
         work_items = [by_meth[m] for m in _BENTO_WORK_METHS if m in by_meth]
 
-        def _make_bento_box(title, items, cols, tile_h, vgap, dot_l, dot_d):
+        def _make_bento_box(title, items, cols, tile_h, vgap, dot_l, dot_d, first_span=False):
             box = _RecessedTrayFrame(self)
             self._tray_frames.append(box)
             bl = QVBoxLayout(box)
@@ -1074,9 +1107,20 @@ class Panel(QWidget):
             grid.setHorizontalSpacing(8)
             grid.setVerticalSpacing(vgap)
             for idx, (_g, name, _gl, bg, desc, hk, m) in enumerate(items):
-                tile = _SculptedToolTile(self, name, m, bg, desc, hk, height=tile_h)
-                tile.fire = lambda mm=m, aa=name: self.fire(mm, aa)
-                grid.addWidget(tile, idx // cols, idx % cols)
+                if first_span and idx == 0:
+                    tile = _SculptedToolTile(
+                        self, name, m, bg, desc, hk, height=tile_h,
+                        wide_sub=desc, wide_shortcut=self._hero_shortcut(m),
+                    )
+                    tile.fire = lambda mm=m, aa=name: self.fire(mm, aa)
+                    grid.addWidget(tile, 0, 0, 1, cols)
+                else:
+                    tile = _SculptedToolTile(self, name, m, bg, desc, hk, height=tile_h)
+                    tile.fire = lambda mm=m, aa=name: self.fire(mm, aa)
+                    pos = (idx - 1) if first_span else idx
+                    r_idx = (pos // cols) + (1 if first_span else 0)
+                    c_idx = pos % cols
+                    grid.addWidget(tile, r_idx, c_idx)
                 self._card_by_meth[m] = tile
                 self.rows.append((tile, name, desc))
             bl.addLayout(grid)
@@ -1088,9 +1132,9 @@ class Panel(QWidget):
             bento_row.setContentsMargins(0, 0, 0, 0)
             bento_row.setSpacing(10)
 
-            # 左舱：图像与媒体（2×3，总高 17+16+6+54×3+12×2 = 225px，与右舱严格上下齐平）
+            # 左舱：图像与媒体（第 1 行剪贴板历史跨 2 列 + 下方 2×2，总高仍为 225px，与右舱严格上下齐平）
             left_box = _make_bento_box("图像与媒体", media_items, 2, tile_h=54, vgap=12,
-                                       dot_l="#4f46e5", dot_d="#818cf8")
+                                       dot_l="#4f46e5", dot_d="#818cf8", first_span=True)
             self._tray_frame = left_box
             bento_row.addWidget(left_box, 1)
 
@@ -1108,10 +1152,10 @@ class Panel(QWidget):
             bento_row.addWidget(right_holder, 1)
             self.body_lay.addWidget(bento_holder)
 
-            # 按视觉 4×3 空间矩阵写入键盘导航顺序（保证 ←/→ 跨舱丝滑、↓ 直达底部 4 系统键）
+            # 按视觉空间矩阵写入键盘导航顺序
             self._nav_cols = 4
             row_matrix = (
-                ("screenshot_history", "clip", "phone_receive", "iphone_mirror"),
+                ("clip", "phone_receive", "iphone_mirror"),
                 ("colorpick", "ocr", "fsearch", "note"),
                 ("imgedit", "trim", "pomodoro", "calendar"),
             )

@@ -110,12 +110,13 @@ MOD_SHIFT, MOD_WIN = 0x0004, 0x0008
 VK_SPACE = 0x20
 
 _HOTKEY_ACTIONS_FULL = [("panel", "主面板"), ("shot", "截图"), ("longshot", "长截图"), ("rec", "录屏"),
-                        ("note", "任务"), ("colorpick", "取色"), ("fsearch", "文件搜索")]     # 只能尾部加，保留旧动作的热键序号
+                        ("note", "任务"), ("colorpick", "取色"), ("fsearch", "文件搜索"),
+                        ("clip", "剪贴板历史")]     # 只能尾部加，保留旧动作的热键序号
 # R107 轻量版只留 面板/截图/长截图——恰好是头部三项，poll() 序号映射 1/2/3 不变
 _HOTKEY_ACTIONS = (_HOTKEY_ACTIONS_FULL[:3] if LITE else _HOTKEY_ACTIONS_FULL)
 DEFAULT_HOTKEYS = {"panel": "Ctrl+Alt+Space", "shot": "Ctrl+Alt+A",
                    "longshot": "Ctrl+Alt+S", "rec": "Ctrl+Alt+R", "note": "Alt+N",
-                   "colorpick": "Ctrl+Alt+C", "fsearch": "Ctrl+Alt+F"}
+                   "colorpick": "Ctrl+Alt+C", "fsearch": "Ctrl+Alt+F", "clip": "Ctrl+Alt+V"}
 _MODS = {"Ctrl": MOD_CONTROL, "Alt": MOD_ALT, "Shift": MOD_SHIFT, "Win": MOD_WIN}
 _VK_NAMED = {"Space": 0x20, "Tab": 0x09, "Enter": 0x0D, "Return": 0x0D, "Backspace": 0x08,
              "Home": 0x24, "End": 0x23, "PgUp": 0x21, "PgDown": 0x22,
@@ -2017,7 +2018,7 @@ class Controller(QObject):
         self._clip_paused = bool(paused)
 
     def clip(self, arg=""):
-        # R123 + R340：图文全能剪贴板历史 2.0（图片网格 + SQLite 文本/置顶/无格式纯文本 + 隐私应用过滤）
+        # R123 + R340 + R342：图文混排剪贴板历史（点击即复制 + 悬停浮显操作 + 快捷键呼出）
         store = None if LITE else self._get_clip_text_store()
         self._show_tool_window("_clip_win", lambda: W.ClipHistoryWindow(
             self.clip_history, on_pin=self.pin_pixmap,
@@ -2025,6 +2026,19 @@ class Controller(QObject):
             on_delete=self._discard_clip_entry, on_send=self._send_exchange_entry,
             theme=self.S.get("theme", "light"), text_store=store,
             on_toggle_pause=self._set_clip_paused, is_paused=getattr(self, "_clip_paused", False)))
+
+    def clip_toggle(self, arg=""):
+        """全局快捷键呼出/隐藏剪贴板历史窗口。"""
+        w = getattr(self, "_clip_win", None)
+        if w is not None and w.isVisible() and not w.isMinimized():
+            w.hide()
+            return
+        self.clip(arg)
+        w = getattr(self, "_clip_win", None)
+        if w is not None and w.isVisible():
+            w.raise_()
+            w.activateWindow()
+            C.force_foreground(w)
 
     def _clip_edit_text(self, t):
         """文本条目编辑：送入快记顶部，可继续补充并随快记自动保存。"""
@@ -2385,7 +2399,7 @@ def poll_hotkeys(ctl, panel):
                 else:
                     panel.popup()
             else:
-                ctl.dispatch({"longshot": "long", "note": "note_toggle"}.get(key, key),
+                ctl.dispatch({"longshot": "long", "note": "note_toggle", "clip": "clip_toggle"}.get(key, key),
                              "hotkey" if key in ("shot", "rec", "fsearch") else "")
     except queue.Empty:
         pass
@@ -2981,11 +2995,18 @@ def smoke():
     ctl.dispatch("netspeed", "")
     _ns_close = ctl._netspeed_w is None and not _nsw.isVisible()
     check("网速点击弹出/再点关闭（控制器真实路径）", _ns_open and _ns_close)
-    # 2.6c 剪贴板历史只收图片（R68：文本/链接/文件引用一律不入库）；走真实路径
+    # 2.6c 剪贴板历史（图片独立 6 张内存保护 + 文本走隔离临时 SQLite 存储，避免污染用户历史）
+    if not LITE:
+        import tempfile as _tf_clip
+        from clipboard_pro import ClipboardTextStore as _SmokeClipStore
+        ctl._clip_text_store = _SmokeClipStore(
+            os.path.join(_tf_clip.gettempdir(), f"_jj_smoke_clip_{os.getpid()}.db")
+        )
+        ctl._clip_text_store.clear_unpinned()
     QGuiApplication.clipboard().setText("clip-smoke-text")
     ctl.poll_clipboard()
     ctl.poll_clipboard()
-    _okc1 = len(ctl.clip_history) == 0         # 文本不入库（重复轮询同样）
+    _okc1 = len(ctl.clip_history) == 0         # 文本不入图片列表（重复轮询同样）
     from PySide6.QtGui import QColor, QImage   # 局部导入：同函数内 2.7 段也有同名导入，先用先绑
     _pm = QPixmap(64, 48)
     _pm.fill(QColor("#3b82f6"))
@@ -3008,6 +3029,8 @@ def smoke():
     ctl.poll_clipboard()
     _okc1 = _okc1 and len(ctl.clip_history) == 6 \
         and all(e["t"] == "img" for e in ctl.clip_history)
+    if not LITE and getattr(ctl, "_clip_text_store", None) is not None:
+        ctl._clip_text_store.clear_unpinned()
     ctl.dispatch("clip", "")                   # 面板真实路径：建窗必须可见
     _cw = ctl._clip_win
     _okc2 = isinstance(_cw, W.ClipHistoryWindow) and _cw.isVisible() \
@@ -3017,13 +3040,13 @@ def smoke():
     _cw.on_pin = lambda pm: _pinned.append(pm)
     _cw.rows[0].act_pin.click()                # 图片行：钉住回调
     _okc2 = _okc2 and len(_pinned) == 1 and not _pinned[0].isNull()
-    _cw.rows[0].act_copy.click()               # 图片卡复制钮＝图回剪贴板（R158 复制钮回归按钮路径）
+    _cw.rows[0]._copy()                        # R343 图文混排：左键点击卡片本体即直接回写剪贴板
     _okc2 = _okc2 and not QGuiApplication.clipboard().image().isNull() \
         and "已复制图片" in _cw.hint.text()
     from PySide6.QtCore import QEvent as _QEvC
-    _r0 = _cw.rows[0]                          # R156 卡片式：方卡+悬停浮钮常态隐藏（显名机制退役）
+    _r0 = _cw.rows[0]                          # R343 图文混排宽卡：悬停操作胶囊常态隐藏
     _r0.leaveEvent(_QEvC(_QEvC.Type.Leave))    # 先归零：窗开在鼠标下会收合成 Enter（安全段同判例）
-    _okc2 = _okc2 and _r0.width() == _r0.height() == 148 and not _r0.btns.isVisible()
+    _okc2 = _okc2 and _r0.height() == 86 and not _r0.btns.isVisible()
     _ed_img = QImage(64, 48, QImage.Format_ARGB32)   # 图片编辑：直调长截图编辑器真实路径
     _ed_img.fill(QColor("#2ecc71"))
     import glob as _glob
@@ -3050,16 +3073,17 @@ def smoke():
     ctl.poll_clipboard()
     _okc2 = _okc2 and len(_cw.rows) == len(ctl.clip_history) \
         and _cw.rows[0].entry is ctl.clip_history[0]
-    QGuiApplication.clipboard().setText("clip-live-text")   # 窗口开着时文本也不入库
+    QGuiApplication.clipboard().setText("clip-live-text")   # 图片列表仍纯存图，文本走独立 text_store
     ctl.poll_clipboard()
-    _okc2 = _okc2 and all(e["t"] == "img" for e in ctl.clip_history) \
-        and len(_cw.rows) == len(ctl.clip_history)
+    _okc2 = _okc2 and all(e["t"] == "img" for e in ctl.clip_history)
     _cw.close()
     ctl._clip_win = None
-    check("剪贴板历史只收图片（文本不入库·6张内存保护·钉/编/删/复制·方卡网格悬停浮钮·编辑直调长图编辑器）",
+    check("剪贴板历史（图文混排·6张内存保护·直点复制·悬停浮钮·钉/编/删·编辑直调长图编辑器）",
           _okc1 and _okc2)
     # 2.6e R123：空历史点剪贴板也照常开窗（窗口内 empty 空态提示），不再只 toast 早退
     ctl.clip_history.clear()
+    if not LITE and getattr(ctl, "_clip_text_store", None) is not None:
+        ctl._clip_text_store.clear_unpinned()
     ctl.dispatch("clip", "")
     _cw2 = ctl._clip_win
     _ok123 = isinstance(_cw2, W.ClipHistoryWindow) and _cw2.isVisible() \
@@ -7485,33 +7509,27 @@ def smoke():
         _cw156 = _W156.ClipHistoryWindow(_h156)
         _cw156.show()
         app.processEvents()
-        _ok156 = len(_cw156.rows) == 5 and isinstance(_cw156.grid, QGridLayout)
+        _ok156 = len(_cw156.rows) == 5
         _r156 = _cw156.rows[0]
         _ok156 = _ok156 and type(_r156).__name__ == "_ClipCard" \
-            and _r156.width() == _r156.height() == _W156.ClipHistoryWindow.CARD == 148 \
-            and _r156.thumb.objectName() == "clipThumb" \
-            and "#clipThumb{background:rgba(0,0,0,120)" in _W156.CLIP_QSS
-        _ok156 = _ok156 and _cw156._cols_for_width(510) == 3 \
-            and _cw156._cols_for_width(700) == 4 and _cw156._cols_for_width(100) == 1
+            and _r156.height() == 86 \
+            and _r156.thumb.objectName() == "clipThumb"
         # hover 初态断言前先 leaveEvent 归零：窗口 show 时鼠标正悬卡片上会收合成 Enter
-        # （探针纯净环境鼠标无位置恒 hidden，冒烟/真机鼠标在哪张卡哪张浮钮就该显示——正确行为）
         _r156.leaveEvent(_QEv156(_QEv156.Type.Leave))
         _ok156 = _ok156 and not _r156.btns.isVisible()                 # 常态隐藏
         _r156.enterEvent(_QEE156(_QPF156(1, 1), _QPF156(1, 1), _QPF156(1, 1)))
         _ok156 = _ok156 and _r156.btns.isVisible()                     # 悬停浮出
         _r156.leaveEvent(_QEv156(_QEv156.Type.Leave))
         _ok156 = _ok156 and not _r156.btns.isVisible()                 # 离开收回
-        _ok156 = _ok156 and _r156.btns.parent() is _r156 and 0 < _r156.btns.y() <= 10 \
-            and abs(_r156.btns.x() - (148 - _r156.btns.width()) // 2) <= 1   # 顶部居中悬浮
+        _ok156 = _ok156 and _r156.btns.parent() is _r156
         _ok156 = _ok156 and not _r156.act_pin.icon().isNull() \
             and not _r156.act_edit.icon().isNull() and not _r156.act_del.icon().isNull() \
-            and hasattr(_r156, "act_copy") and not _r156.act_copy.icon().isNull() \
-            and not hasattr(_r156, "btn_name")                        # R158 复制钮回归；btn_name 仍退役
-        _ok156 = _ok156 and "border:1px" not in _W156.CLIP_QSS \
-            and _r156.btns.graphicsEffect() is not None               # R158 无描边柔影
+            and callable(getattr(_r156, "_copy", None)) \
+            and not hasattr(_r156, "btn_name")
+        _ok156 = _ok156 and _r156.btns.graphicsEffect() is not None
         _cw156.close()
         _cw156.deleteLater()
-        check("R156 剪贴板卡片式网格（148方卡/流式列数/悬停胶囊浮钮lucide·R158复制钮回归无描边柔影）", bool(_ok156))
+        check("R156+R343 剪贴板图文混排宽卡（直点复制/悬停胶囊浮钮lucide/柔影）", bool(_ok156))
         # R165 微信截图箭头：固定箭头头部尺寸，不再按整条箭长拉伸；
         # 中间柄弯曲仍沿弧长保持宽度比例。默认锥形由 R160 锁定，a/m/b 手柄由 R100 锁定。
         import capture as _cap162
@@ -8140,6 +8158,7 @@ def main():
         menu.addSeparator()
         add("番茄钟", lambda: ctl.pomodoro())          # 与面板动作表同步：待办/快记未在面板暴露，已移除
         add("任务清单", lambda: ctl.note())              # R87
+        add("剪贴板历史", lambda: ctl.clip())
         agent_act = QAction("本地 MCP（允许 Agent 管理任务）", menu)
         agent_act.setCheckable(True)
         agent_act.setChecked(ctl.tasks.agent_enabled())

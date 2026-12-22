@@ -90,6 +90,7 @@ class LongCanvas(QWidget):
         self.cur_num_start = 1             # 序号起始（1~9）
         self.cur_high_shape = "rect"       # 聚光形态：rect/ellipse
         self.cur_arrow_style = "line"      # R134 箭头样式同步截图侧：line 经典线箭 / solid 实心锥形
+        self.cur_erase_mode = "brush"      # 去水印模式：brush（涂抹消除）/ rect（框选消除）
         self.cur_high_dim = capture.HIGH_DIM_DEFAULT   # R102：聚光遮罩暗度（空处单击循环加深）
         self.stroke_pts = []
         self._drawing = False
@@ -492,6 +493,32 @@ class LongCanvas(QWidget):
         """马赛克笔刷半径（图坐标）：随截图侧档位再按图宽等比，一划覆盖成片。"""
         return (8 + self.cur_size * 4) * self._s       # 细/中/粗 → 16/24/36 ×_s
 
+    def _build_inpaint_stamp(self, pts):
+        """长图/图片编辑器纯本地免费去水印：支持涂抹与框选，返回可撤销的 inpaint 补丁。"""
+        if not pts or self._base is None or self._base.isNull():
+            return None
+        import inpaint as _inp
+        src = self._base.copy()
+        prev_patches = [s for s in self.stamps if s.get("kind") == "inpaint" and s.get("img") is not None]
+        if prev_patches:
+            cp = QPainter(src)
+            cp.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            for s in prev_patches:
+                cp.drawImage(QRectF(s["r"]), s["img"])
+            cp.end()
+        mode = getattr(self, "cur_erase_mode", "brush")
+        if mode == "rect":
+            r = QRect(pts[0], pts[-1]).normalized()
+            if r.width() < 4 or r.height() < 4:
+                return None
+            roi_px, patch = _inp.inpaint_region(src, rect_px=r)
+        else:
+            pts_px = [(p.x(), p.y()) for p in pts]
+            roi_px, patch = _inp.inpaint_region(src, pts=pts_px, brush_radius_px=max(6, int(round(self._mosaic_brush_r()))))
+        if roi_px is None or patch is None or patch.isNull():
+            return None
+        return {"kind": "inpaint", "r": QRect(roi_px), "img": patch}
+
     def _mosaic_tiles(self, pts):
         """笔刷半径内覆盖到的网格（去重），每格取底图均色（图坐标，算法同截图侧）。
         圆形刷头：格中心距路径 ≤ 半径即入刷；路径按 bs/2 步进插值，快速拖动不漏格
@@ -574,6 +601,14 @@ class LongCanvas(QWidget):
         if t == "mosaic":
             tiles = self._mosaic_tiles(self.stroke_pts)
             return {"kind": "mosaic", "tiles": tiles, "bs": self._mosaic_bs()} if tiles else None
+        if t == "erase":
+            if self._drawing:
+                if getattr(self, "cur_erase_mode", "brush") == "rect":
+                    r = QRect(self.stroke_pts[0], self.stroke_pts[-1]).normalized()
+                    return {"kind": "rect", "r": r, "color": "#818cf8", "w": max(2, round(2 * self._s))} if not r.isNull() else None
+                return {"kind": "stroke", "pts": [QPoint(p) for p in self.stroke_pts],
+                        "color": "#818cf8", "w": max(6, int(round(self._mosaic_brush_r() * 2))), "op": 0.42}
+            return self._build_inpaint_stamp(self.stroke_pts)
         if t in ("text", "num"):
             return None                       # 文字/序号走浮层或落标，不进拖拽管线
         r = QRect(self.stroke_pts[0], self.stroke_pts[-1]).normalized()
@@ -1486,6 +1521,10 @@ class LongEditor(QWidget):
     def cur_arrow_style(self):
         return self.canvas.cur_arrow_style
 
+    @property
+    def cur_erase_mode(self):
+        return self.canvas.cur_erase_mode
+
     def _num_label(self, i):
         return self.canvas._num_label(i)
 
@@ -1548,6 +1587,10 @@ class LongEditor(QWidget):
             cv.update()
         else:
             cv.cur_arrow_style = "solid" if cv.cur_arrow_style == "line" else "line"
+        self._refresh_prop_btns()
+
+    def _cycle_erase_mode(self):
+        self.canvas.cur_erase_mode = "rect" if getattr(self.canvas, "cur_erase_mode", "brush") == "brush" else "brush"
         self._refresh_prop_btns()
 
     def finish(self, copy=True):
