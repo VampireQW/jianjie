@@ -242,15 +242,13 @@ def _vertical_candidates(previous, current):
             yield at - start
 
 
-def _vertical_motion(previous, current):
-    """Find a signed displacement with corroboration across the scrolling content."""
-    width = previous.shape[1]
+def _vertical_sample_columns(width):
     margin = width // 12
-    columns = np.linspace(margin, width - margin - 1, min(224, width - 2 * margin), dtype=int)
-    prev = previous[:, columns]
-    frame = current[:, columns]
-    if np.array_equal(prev, frame):
-        return 0, 1.0, 0, 0
+    return np.linspace(margin, width - margin - 1, min(224, width - 2 * margin), dtype=int)
+
+
+def _match_vertical_rows(prev, frame):
+    """Find vertical displacement with corroboration across the scrolling content."""
     top = _static_rows(prev, frame, True, tol=.1)
     bottom = _static_rows(prev, frame, False, tol=.1)
     viewport = slice(top, len(frame) - bottom)
@@ -295,14 +293,60 @@ def _vertical_motion(previous, current):
     return shift, score, top, bottom
 
 
-def _refresh_floating_controls(result, previous, frame, shift, top, previous_end):
+def _vertical_scroll_pane(previous, frame, columns, prev_sample, frame_sample):
+    """Find a moving pane bordered by a substantial, stationary side panel."""
+    width = frame.shape[1]
+    changed = (prev_sample != frame_sample).any(axis=2)
+    active = np.flatnonzero(changed.any(axis=0))
+    if len(active) < max(20, len(columns) // 8):
+        return slice(0, width)
+    # A caret, hover highlight, or changing badge must not narrow the search.
+    if np.count_nonzero(changed.any(axis=1)) < max(24, len(frame) // 8):
+        return slice(0, width)
+    if active[0] < len(columns) // 8 and len(columns) - 1 - active[-1] < len(columns) // 8:
+        return slice(0, width)
+
+    # Refine at full resolution. Never mask a column containing changed pixels.
+    moving = np.flatnonzero((previous != frame).any(axis=(0, 2)))
+    left, right = int(moving[0]), int(moving[-1]) + 1
+    if right - left < max(64, width // 5):
+        return slice(0, width)
+    # Only use an edge as a fixed panel when it contains stationary details;
+    # an ordinary blank margin is part of the page.
+    for side in (slice(0, left), slice(right, width)):
+        if side.stop - side.start >= max(32, width // 8):
+            samples = columns[(columns >= side.start) & (columns < side.stop)]
+            profile = np.ptp(previous[:, samples], axis=0).max(axis=1)
+            if np.count_nonzero(profile >= 16) >= 8:
+                return slice(left, right)
+    return slice(0, width)
+
+
+def _vertical_registration(previous, frame):
+    width = frame.shape[1]
+    columns = _vertical_sample_columns(width)
+    prev_sample, frame_sample = previous[:, columns], frame[:, columns]
+    if np.array_equal(prev_sample, frame_sample):
+        return (0, 1.0, 0, 0), slice(0, width)
+    pane = _vertical_scroll_pane(previous, frame, columns, prev_sample, frame_sample)
+    if pane.start or pane.stop < width:
+        # Include the actual pane edges: some settings pages align their text
+        # close to one edge, outside the standard central matching sample.
+        pane_columns = np.linspace(pane.start, pane.stop - 1, min(224, pane.stop - pane.start), dtype=int)
+        prev_sample, frame_sample = previous[:, pane_columns], frame[:, pane_columns]
+    return _match_vertical_rows(prev_sample, frame_sample), pane
+
+
+def _refresh_floating_controls(result, previous, frame, shift, top, previous_end, pane):
     """Refresh a confirmed stationary edge control from the latest aligned view."""
     height, width = frame.shape[:2]
     edge = min(256, width // 6)
     if edge < 12:
         return
     origin = len(result) - height
-    for x in (slice(0, edge), slice(width - edge, width)):
+    for x in (slice(pane.start, min(pane.stop, edge)), slice(max(pane.start, width - edge), pane.stop)):
+        if x.stop - x.start < 6:
+            continue
         old = previous[:, x].astype(np.int16)
         new = frame[:, x].astype(np.int16)
         lower = max(height // 2, top)
@@ -332,7 +376,7 @@ def _append_vertical(long_arr, previous, frame, footer_h):
     """Append only the displacement measured from the last accepted viewport."""
     if frame.shape != previous.shape or frame.shape[1:] != long_arr.shape[1:] or len(frame) < 60:
         return -1, 0.0, long_arr, footer_h
-    shift, score, top, bottom = _vertical_motion(previous, frame)
+    (shift, score, top, bottom), pane = _vertical_registration(previous, frame)
     if not shift:
         return (-1 if shift is None else 0), score, long_arr, footer_h
     # A newly identified fixed bottom belongs to the latest viewport. Preserve
@@ -347,13 +391,23 @@ def _append_vertical(long_arr, previous, frame, footer_h):
     # In particular, independently scrolled columns may have been composed
     # with padding. Do not append from a viewport no longer anchored to the tail.
     anchor = min(24, previous_end - top)
-    width = frame.shape[1]
-    middle = slice(width // 6, width - width // 6)
+    margin = (pane.stop - pane.start) // 6
+    middle = slice(pane.start + margin, pane.stop - margin)
     if anchor < 1 or len(body) < anchor or not np.array_equal(
             body[-anchor:, middle], previous[previous_end-anchor:previous_end, middle]):
         return -1, score, long_arr, footer_h
     result = np.vstack((body, frame[cut:]))
-    _refresh_floating_controls(result, previous, frame, shift, top, previous_end)
+    _refresh_floating_controls(result, previous, frame, shift, top, previous_end, pane)
+    # Preserve one viewport of the fixed side area, then extend its bottom
+    # color. Only replace newly written rows so earlier content stays intact.
+    seam = len(body)
+    for fixed in (slice(0, pane.start), slice(pane.stop, frame.shape[1])):
+        if fixed.stop > fixed.start:
+            if seam < height:
+                result[seam:height, fixed] = frame[seam:height, fixed]
+            # A last-row border or scrollbar should not turn into a stripe.
+            background = np.median(frame[-24:, fixed], axis=0).astype(np.uint8)
+            result[max(seam, height):, fixed] = background
     return shift, score, result, bottom
 
 

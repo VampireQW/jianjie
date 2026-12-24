@@ -576,6 +576,7 @@ class Controller(QObject):
         QApplication.instance().aboutToQuit.connect(lambda: self.colorpick_finished(""))
         self.long_bar = None
         self.rec_bar = None
+        self._recording_notice = None
         self.gif_bar = None
         self._netspeed_w = None
         self._netspeed_generation = None
@@ -1000,6 +1001,12 @@ class Controller(QObject):
         if nudges is not None:
             nudges.interrupt()
 
+    def _reposition_completion_notices(self):
+        if self._shot_notify.isVisible():
+            C.position_screen_notice(self._shot_notify, self.S)
+        if self._recording_notice is not None and self._recording_notice.isVisible():
+            self._recording_notice.reposition()
+
     def notify_shot(self, pm, title, sub, img, document_id=None):
         """截图/长截图完成通知：原图可直接传入，只为缩略图创建 QPixmap。"""
         self._interrupt_task_nudge()
@@ -1229,7 +1236,7 @@ class Controller(QObject):
             self.start_longshot(result.get("sel"), result.get("screen"))
             return
         if result.get("table"):
-            self.ocr_table_dialog(pm)
+            self.ocr_table_dialog(pm, result.get("screen"))
         elif result.get("ocr"):
             self.ocr_dialog(pm)
         elif result.get("pinned"):
@@ -1262,44 +1269,10 @@ class Controller(QObject):
         self.gif_bar = None
         self.toast("GIF 已取消")
 
-    def ocr_table_dialog(self, pm):
-        """R340：截图结构化表格提取（Excel TSV / Markdown / .xlsx），带 R339 预览微调弹窗。"""
-        import ocr_engine, ocr_table
-        from PIL import Image
-        tmp = os.path.join(C.data_dir(), "ocr_table_tmp.png")
-        if not pm.save(tmp, "PNG"):
-            self.toast("表格识别失败：无法暂存截图")
-            return
-        self.toast("正在离线识别表格结构…")
-        holder = {"done": False, "res": None, "grid": []}
-        def work():
-            try:
-                res = ocr_engine.recognize_boxes(tmp, prefer_pro=True)
-                holder["res"] = res
-                if res.get("ok"):
-                    holder["grid"] = ocr_table.extract_table_grid(res, Image.open(tmp))
-            except Exception as e:
-                holder["res"] = {"ok": False, "error": str(e)}
-            finally:
-                holder["done"] = True
-        threading.Thread(target=work, daemon=True).start()
-        timer = QTimer(self)
-        timer.setInterval(80)
-        def poll():
-            if not holder["done"]:
-                return
-            timer.stop()
-            res = holder["res"] or {}
-            grid = holder["grid"]
-            if grid:
-                ocr_table.show_table_preview_dialog(
-                    grid, engine_label=res.get("engine_label", ""),
-                    parent=self.panel, theme=self.S.get("theme", "light"), on_toast=self.toast,
-                )
-            else:
-                self.toast(res.get("error") or "未识别到有效表格内容")
-        timer.timeout.connect(poll)
-        timer.start()
+    def ocr_table_dialog(self, pm, screen=None):
+        from ocr_table import show_table_recognition
+        show_table_recognition(pm.toImage(), parent=self.panel, theme=self.S.get("theme", "light"),
+                               on_toast=self.toast, screen=screen)
 
     def ocr_dialog(self, pm):
         tmp = os.path.join(C.data_dir(), "ocr_tmp.png")
@@ -1529,8 +1502,7 @@ class Controller(QObject):
             saved, value = save_option("toast_corner", corner)
             dialog.set_corner(value)
             if saved:
-                if self._shot_notify.isVisible():
-                    C.position_screen_notice(self._shot_notify, self.S)
+                self._reposition_completion_notices()
                 self._toast.hide()
                 nudges = getattr(self.tasks, "today_nudges", None)
                 if nudges is not None:
@@ -1670,8 +1642,7 @@ class Controller(QObject):
             self.S["toast_corner"] = corner
             dialog.set_corner(corner)
             dialog.info.setText("已保存，下次启动继续使用。")
-            if self._shot_notify.isVisible():
-                C.position_screen_notice(self._shot_notify, self.S)
+            self._reposition_completion_notices()
             self._toast.hide()
             nudges = getattr(self.tasks, "today_nudges", None)
             if nudges is not None:
@@ -1836,24 +1807,36 @@ class Controller(QObject):
         return True
 
     # ---- 录屏 ----
+    def _recorder_in_use(self):
+        bar = self.rec_bar
+        if bar is None:
+            return False
+        if bar.isVisible():
+            bar.raise_()
+            bar.activateWindow()
+            return True
+        return bar._finishing
+
     def rec(self, arg=""):
         """直接进入截图同款窗口定位/区域框选，选定后再显示录屏就绪工具条。"""
+        if self._recorder_in_use():
+            return
         self.pick_region(self.start_recorder, hotkey=(arg == "hotkey"))
 
     def start_recorder(self, sel, scr):
         """独立入口和截图工具条共用已选定的录屏区域；取消选区不打开录屏。"""
-        if sel is None:
+        if sel is None or self._recorder_in_use():
             return
         self._interrupt_task_nudge()
+        if self._recording_notice is None:
+            from recorder import RecordingNotice
+            self._recording_notice = RecordingNotice(self.S)
         self.rec_bar = RecBar(on_done=self.rec_finished, on_error=self.rec_error,
-                              sel=sel, scr=scr)
+                              sel=sel, scr=scr, notice=self._recording_notice)
 
     def rec_finished(self, path, copied=False):
         self.rec_bar = None
-        if copied:
-            self.toast("录屏完成 · 已复制到剪贴板")
-        else:
-            self.toast(f"录屏完成 · 已保存 · {path}")
+        self._interrupt_task_nudge()
 
     def rec_error(self, msg):
         self.toast(f"录屏失败 · {msg}")
@@ -2238,6 +2221,7 @@ class Controller(QObject):
             getattr(self, "_fswin", None),
             self._toast,
             self._shot_notify,
+            self._recording_notice,
             getattr(self, "_screenshot_history_window", None),
             getattr(self, "_clip_win", None),
             getattr(self, "_todo", None),
@@ -3816,13 +3800,20 @@ def smoke():
     except Exception as e:
         print(f"SKIP R93 网速壳：{e}")
     # 10 录屏管线：真实 mss 取帧 + MF H.264 编码（R120）1 秒后落盘
-    from recorder import RecBar
+    from recorder import RecBar, RecordingNotice
+
+    def wait_recording_save(bar):
+        deadline = time.monotonic() + 20
+        while bar._finishing and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(.02)
+
     done = {}
     rb = RecBar(on_done=lambda p, c=False: done.update(path=p, copied=c),
                 on_error=lambda m: done.update(err=m))
-    check("录屏初始（开始录制·暂停/下载/对号隐藏）",
+    check("录屏初始（暂停和完成隐藏·星光未开启）",
           rb.b1.toolTip() == "开始录制" and not rb.bp.isVisibleTo(rb)
-          and not rb.bstop.isVisibleTo(rb) and not rb.bok.isVisibleTo(rb))
+          and not rb.bok.isVisibleTo(rb) and not rb.bcinema.isChecked())
     rb.start()
     if rb.writer:
         t0 = time.time()
@@ -3831,11 +3822,12 @@ def smoke():
             time.sleep(0.03)
         _nf = rb.frames
         _layr = rb.layout()
-        check("录屏开始后（开始钮隐藏·暂停/下载/对号亮相·对号最右）",
-              not rb.b1.isVisibleTo(rb) and rb.bp.isVisibleTo(rb) and rb.bstop.isVisibleTo(rb)
+        check("录屏开始后（开始钮隐藏·暂停和完成可用·对号最右）",
+              not rb.b1.isVisibleTo(rb) and rb.bp.isVisibleTo(rb)
               and rb.bok.isVisibleTo(rb)
-              and 0 <= _layr.indexOf(rb.bp) < _layr.indexOf(rb.bstop) < _layr.indexOf(rb.bok))
-        rb.bstop.click()                               # ⬇ 下载钮：停止+纯保存不复制
+              and 0 <= _layr.indexOf(rb.bp) < _layr.indexOf(rb.bok))
+        rb.bok.click()
+        wait_recording_save(rb)
         ok = bool(done.get("path")) and os.path.isfile(done["path"]) and os.path.getsize(done["path"]) > 500 \
             and done.get("copied") is False                # ■ 路径：存盘不复制
         check(f"录屏管线 1s 真拍真编码（{os.path.basename(done.get('path', ''))}）", ok)
@@ -4027,7 +4019,7 @@ def smoke():
         finally:
             u32.CloseClipboard()
 
-    # 10b 录屏对号复制：停止+保存+CF_HDROP 入剪贴板（Win32 直读回验，同 GIF 模式）
+    # 10b 录屏完成后复制已保存的 MP4，Win32 直读回验 CF_HDROP。
     try:
         _done2 = {}
         _rb3 = RecBar(on_done=lambda p, c=False: _done2.update(path=p, copied=c),
@@ -4038,11 +4030,17 @@ def smoke():
             while time.time() - _t0 < 0.8:
                 app.processEvents()
                 time.sleep(0.03)
-            _rb3.bok.click()                           # 对号：停止+保存+复制
+            _rb3.bok.click()
+            wait_recording_save(_rb3)
+            _rec_notice = RecordingNotice({"theme": "light"})
+            if _done2.get("path"):
+                _rec_notice.show_saved(_done2["path"])
+                _rec_notice.copy.click()
             _hdrop_r = _clipboard_file()
-            check("录屏对号复制（停止+保存·CF_HDROP 入剪贴板指向视频）",
-                  _done2.get("copied") is True and _hdrop_r == _done2.get("path", "-")
+            check("录屏通知复制（CF_HDROP 指向本地成品）",
+                  _done2.get("copied") is False and _hdrop_r == _done2.get("path", "-")
                   and _hdrop_r.lower().endswith((".mp4", ".avi")) and os.path.isfile(_done2.get("path", "-")))
+            _rec_notice.close()
             if _done2.get("path"):
                 try:
                     os.remove(_done2["path"])
@@ -4052,7 +4050,7 @@ def smoke():
             print(f"SKIP 录屏对号复制（无屏幕资源）：{_done2['err']}")
         else:
             _rb3.close()
-            check("录屏对号复制", False)
+            check("录屏通知复制", False)
     except Exception as e:
         print(f"SKIP 录屏对号复制：{e}")
     # 10e R109 鼠标点击高亮：注入事件即画扩散圆环、过期不画、左右键分色、BGR/RGB 通道序
@@ -4109,7 +4107,7 @@ def smoke():
             time.sleep(0.45)
             _fb = _rb5.frames
             _rb5.stop()
-            app.processEvents()
+            wait_recording_save(_rb5)
             _okp = _okp and bool(_done4.get("path")) and _fb > _fa   # 恢复后写帧继续
             if _done4.get("path"):
                 try:

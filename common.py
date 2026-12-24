@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 APP_NAME = "简截"
 APP_VERSION = "4.13.7-win.1"
-APP_BUILD_ID = "R343"
+APP_BUILD_ID = "R348"
 
 
 def utility_window_flags(on_top=False):
@@ -439,7 +439,7 @@ def clipboard_media_path(prefix, suffix):
 
 
 def publish_media_file(source, directory):
-    """下载时才将完成的缓存文件移到保存目录，跨盘复制也使用原子替换。"""
+    """将完成的缓存文件移到保存目录，跨盘复制也使用原子替换。"""
     import errno
     import shutil
     import tempfile
@@ -485,7 +485,6 @@ DEFAULTS = {
     "hotkey_rec": "Ctrl+Alt+R",
     "hotkey_clip": "Ctrl+Alt+V",
     "rec_fps": 30,             # 录屏帧率：30 / 40 / 50 / 60
-    "rec_cinema_zoom": False,  # R340：电影感自动跟随放大 + 渐变圆角壳（可选后处理）
     "rec_cinema_keys": True,   # R340：电影感模式叠加快捷键键帽浮标
     "clip_text_enabled": True, # R340：剪贴板历史 2.0 图文全能记录
     "clip_privacy_guard": True,# R340：剪贴板自动忽略密码管理器/隐私窗口

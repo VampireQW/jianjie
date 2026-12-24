@@ -3390,7 +3390,7 @@ class ShotOverlay(QWidget):
             document = from_overlay(self)
         self.finished.emit({"pixmap": pm, "path": save_path,
                             "ocr": self.ocr if ocr is None else ocr,
-                            "table": bool(table),
+                            "table": bool(table), "screen": self.screen_,
                             "scan": self.scan if scan is None else scan,
                             "error": error, "pinned": pinned, "document": document, "beautify": beautify})
         self._really_close()
@@ -3631,13 +3631,18 @@ class PinnedWindow(QWidget):
             self.update()
 
     def _run_pin_ocr(self, as_table=False):
+        if as_table:
+            from ocr_table import show_table_recognition
+            show_table_recognition(self.pm.toImage(), parent=self, theme=C.load_settings().get("theme", "light"),
+                                   screen=self.screen())
+            return
         import tempfile, threading
-        import ocr_engine, ocr_table
+        import ocr_engine
         fd, tmp = tempfile.mkstemp(prefix="jj_pin_", suffix=".png")
         os.close(fd)
         if not self.pm.save(tmp, "PNG"):
             return
-        self._flash_badge("正在识别表格…" if as_table else "正在提取文字…", 3000)
+        self._flash_badge("正在提取文字…", 3000)
         holder = {"done": False, "res": None}
 
         def work():
@@ -3657,30 +3662,15 @@ class PinnedWindow(QWidget):
                 return
             t.stop()
             res = holder["res"] or {}
-            cur_theme = C.load_settings().get("theme", "light")
-            if as_table:
-                try:
-                    from PIL import Image
-                    grid = ocr_table.extract_table_grid(res, Image.open(tmp)) if res.get("ok") else []
-                    if grid:
-                        ocr_table.show_table_preview_dialog(grid, engine_label=res.get("engine_label", ""), parent=self, theme=cur_theme)
-                    else:
-                        self._flash_badge("未识别到表格内容", 1800)
-                finally:
-                    try:
-                        os.remove(tmp)
-                    except OSError:
-                        pass
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            if res.get("ok") and res.get("text"):
+                QGuiApplication.clipboard().setText(res["text"])
+                self._flash_badge(f"已复制 {len(res['text'])} 字到剪贴板", 1800)
             else:
-                try:
-                    os.remove(tmp)
-                except OSError:
-                    pass
-                if res.get("ok") and res.get("text"):
-                    QGuiApplication.clipboard().setText(res["text"])
-                    self._flash_badge(f"已复制 {len(res['text'])} 字到剪贴板", 1800)
-                else:
-                    self._flash_badge("识别失败或无文字", 1800)
+                self._flash_badge("识别失败或无文字", 1800)
 
         t.timeout.connect(poll)
         t.start()

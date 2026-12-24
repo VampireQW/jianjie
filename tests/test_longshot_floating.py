@@ -88,5 +88,58 @@ class FloatingControlTests(unittest.TestCase):
         np.testing.assert_array_equal(state.long[:, :100], self.page[:750, :100])
 
 
+class NestedScrollTests(unittest.TestCase):
+    def setUp(self):
+        height, width = 480, 300
+        self.header = np.full((64, 660, 3), 39, np.uint8)
+        self.footer = np.full((32, 660, 3), 32, np.uint8)
+        self.viewport = height - len(self.header) - len(self.footer)
+        self.page = table_page()[:, :660]
+        self.sidebar = np.full((height, width, 3), 43, np.uint8)
+        rng = np.random.default_rng(73)
+        for y in range(42, height - 46, 32):
+            ink = rng.choice([43, 218], (18, width - 54, 1))
+            self.sidebar[y:y + 18, 24:-30] = ink
+        self.sidebar[-1] = 81  # one-pixel border must not extend into the padding
+
+    def frame(self, offset, right_sidebar=False):
+        pane = np.vstack((self.header, self.page[offset:offset + self.viewport], self.footer))
+        return np.hstack((pane, self.sidebar) if right_sidebar else (self.sidebar, pane))
+
+    def test_fixed_side_panel_is_preserved_once_on_either_edge(self):
+        app = QApplication.instance() or QApplication([])
+        for right in (False, True):
+            with self.subTest(right_sidebar=right):
+                frames = [self.frame(offset, right) for offset in (0, 28, 101, 169, 289, 289)]
+                delivered = []
+                with patch('longshot.grab_array', side_effect=frames), patch('longshot.QCursor.setPos'), \
+                        patch('longshot.C.force_foreground'), patch('longshot.C.exclude_from_capture'):
+                    bar = LongShotBar(lambda *args, **kwargs: None, lambda: None,
+                                      QRect(0, 0, 960, 480), app.primaryScreen(),
+                                      lambda image, count: delivered.append(image))
+                    bar.timer.stop()
+                    try:
+                        for _ in frames[1:]:
+                            bar.grab()
+                        bar.edit()
+                    finally:
+                        bar.cancel()
+                pane = np.vstack((self.header, self.page[:self.viewport + 289], self.footer))
+                fixed = np.vstack((self.sidebar, np.full((289, 300, 3), 43, np.uint8)))
+                expected = np.hstack((pane, fixed) if right else (fixed, pane))
+                np.testing.assert_array_equal(delivered[0], expected)
+
+    def test_pane_repaint_and_backtracking_do_not_append_rows(self):
+        state = _ColumnState(self.frame(0))
+        self.assertEqual(state.feed(self.frame(105))[0], 105)
+        saved = state.long.copy()
+        repainted = self.frame(105)
+        repainted[120:148, 385:560] = (21, 29, 43)
+        for sample in (self.frame(57), repainted, self.frame(105)):
+            self.assertLessEqual(state.feed(sample)[0], 0)
+            np.testing.assert_array_equal(state.long, saved)
+        self.assertEqual(state.feed(self.frame(170))[0], 65)
+
+
 if __name__ == '__main__':
     unittest.main()

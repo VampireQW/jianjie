@@ -16,12 +16,11 @@ from ctypes import wintypes
 
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QCursor, QGuiApplication, QPainter, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QMenu, QToolButton, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QMenu, QToolButton, QVBoxLayout, QWidget
 
 import common as C
 import icons
 from capture import RegionDim, RegionFrame, close_all, create_overlays
-from common import copy_file_to_clipboard, videos_dir
 
 FPS = 30.0                               # 默认目标帧率（录屏工具条可选 30/40/50/60）
 FPS_OPTIONS = (30, 40, 50, 60)
@@ -32,6 +31,138 @@ try:
     from recorder_mf import MfH264Writer    # R120：MF H.264 取代 cv2.VideoWriter（系统组件，零三方依赖）
 except Exception:                          # 环境异常时由 missing_deps() 自救注入全局
     mss = MfH264Writer = None
+
+
+class RecordingNotice(QWidget):
+    """Show processing and saved-video actions at the configured Toast corner."""
+
+    def __init__(self, settings=None):
+        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self._settings = settings if settings is not None else C.load_settings()
+        self.setWindowTitle("简截 · 录屏")
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.path = ""
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        self.card = QFrame(self)
+        self.card.setObjectName("recordingNotice")
+        root.addWidget(self.card)
+        layout = QVBoxLayout(self.card)
+        layout.setContentsMargins(14, 10, 14, 12)
+        layout.setSpacing(7)
+        head = QHBoxLayout()
+        self.icon = QLabel(self.card)
+        self.icon.setFixedSize(20, 20)
+        head.addWidget(self.icon)
+        self.title = QLabel("录屏已保存", self.card)
+        head.addWidget(self.title, 1)
+        self.dismiss = QToolButton(self.card)
+        self.dismiss.setFixedSize(25, 25)
+        self.dismiss.setToolTip("关闭提示")
+        self.dismiss.setAccessibleName("关闭录屏提示")
+        self.dismiss.setCursor(Qt.PointingHandCursor)
+        self.dismiss.clicked.connect(self.hide)
+        head.addWidget(self.dismiss)
+        layout.addLayout(head)
+        self.filename = QLabel(self.card)
+        self.filename.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.filename)
+        self.detail = QLabel(self.card)
+        self.detail.setTextFormat(Qt.PlainText)
+        self.detail.setWordWrap(True)
+        layout.addWidget(self.detail)
+        self.actions = QWidget(self.card)
+        actions = QHBoxLayout(self.actions)
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(8)
+        self.copy = QPushButton("复制视频", self.actions)
+        self.folder = QPushButton("打开文件夹", self.actions)
+        for button in (self.copy, self.folder):
+            button.setCursor(Qt.PointingHandCursor)
+            actions.addWidget(button)
+        actions.addStretch(1)
+        self.copy.clicked.connect(self._copy_video)
+        self.folder.clicked.connect(self._open_folder)
+        layout.addWidget(self.actions)
+
+    def apply_theme(self, theme=None):
+        import glass_ui as G
+        t = G.tokens(theme or self._settings.get("theme", "light"))
+        self.card.setStyleSheet(
+            f"QFrame#recordingNotice{{background:{t['window_css']};border:1px solid {t['group_border_css']};"
+            "border-radius:10px;}"
+            f"QLabel{{color:{t['tx']};background:transparent;}}"
+            f"QPushButton,QToolButton{{color:{t['tx']};background:{t['accent_soft_css']};border:0;"
+            "border-radius:6px;padding:5px 10px;}"
+            f"QPushButton:hover,QToolButton:hover{{background:{t['input_bg_css']};}}"
+            f"QPushButton:focus,QToolButton:focus{{outline:0;border:1px solid {t['accent']};}}"
+            "QToolButton{background:transparent;padding:0;}"
+        )
+        self.icon.setPixmap(icons.lucide("film", t["accent"], 18))
+        self.dismiss.setIcon(icons.lucide_icon("x", t["tx2"], 16))
+        self.title.setStyleSheet("font-size:14px;font-weight:700;")
+        self.filename.setStyleSheet(f"color:{t['tx2']};font-size:12px;")
+        self.detail.setStyleSheet(f"color:{t['tx2']};font-size:11px;")
+
+    def show_processing(self, screen=None, cinema=True):
+        self.path = ""
+        self.setFixedWidth(180)
+        self.title.setText("视频合成中" if cinema else "视频保存中")
+        self.dismiss.setToolTip("隐藏提示")
+        self.dismiss.setAccessibleName("隐藏录屏进度提示")
+        self.filename.hide()
+        self.detail.hide()
+        self.actions.hide()
+        self._present(screen)
+
+    def show_saved(self, path, screen=None, note=""):
+        self.path = path
+        self.setFixedWidth(232)
+        self.title.setText("录屏已保存")
+        self.dismiss.setToolTip("关闭提示")
+        self.dismiss.setAccessibleName("关闭录屏提示")
+        self.filename.setToolTip(path)
+        self.filename.show()
+        self.copy.setText("复制视频")
+        self.actions.show()
+        self.detail.setText(note)
+        self.detail.setVisible(bool(note))
+        self._present(screen)
+
+    def _present(self, screen):
+        self.apply_theme()
+        if self.path:
+            margins = self.card.layout().contentsMargins()
+            width = self.width() - margins.left() - margins.right() - 2 * self.card.frameWidth()
+            self.filename.setText(self.filename.fontMetrics().elidedText(os.path.basename(self.path), Qt.ElideMiddle, width))
+        self.reposition(screen)
+        self.show()
+        C.exclude_from_capture(self)
+        self.raise_()
+
+    def reposition(self, screen=None):
+        self.card.layout().activate()
+        self.adjustSize()
+        C.position_screen_notice(self, self._settings, screen or self.screen())
+
+    def _message(self, text):
+        self.detail.setText(text)
+        self.detail.setVisible(bool(text))
+        if self.isVisible():
+            self.reposition()
+
+    def _copy_video(self):
+        if os.path.isfile(self.path) and C.copy_file_to_clipboard(self.path):
+            self.copy.setText("已复制")
+        else:
+            self._message("无法复制视频，请检查文件是否仍在原位置。")
+
+    def _open_folder(self):
+        try:
+            os.startfile(os.path.dirname(self.path))
+        except OSError:
+            self._message("无法打开保存位置，请检查文件夹是否可用。")
 
 
 # ---- 鼠标指针提取：mss/GDI 抓帧不含光标，录制时需自己取指针对图合成 ----
@@ -342,11 +473,12 @@ class _FpsPickerButton(QToolButton):
 
 
 class RecBar(QWidget):
-    """录屏控制条：开始 / 时长 / 停止。⬇ 下载保存，✓ 只复制到剪贴板。"""
-    def __init__(self, on_done, on_error, sel=None, scr=None):
+    """录屏控制条：开始、暂停和完成保存。"""
+    def __init__(self, on_done, on_error, sel=None, scr=None, notice=None):
         super().__init__(None)
         self.on_done = on_done
         self.on_error = on_error
+        self._notice = notice
         self._preset = (sel, scr)              # R131 截图工具条直通：选区现成，跳过框选
         saved_fps = C.load_settings().get("rec_fps", int(FPS))
         self.fps = saved_fps if saved_fps in FPS_OPTIONS else int(FPS)
@@ -396,19 +528,12 @@ class RecBar(QWidget):
         self.bcinema = icons.tool_button(
             None, "电影感自动放大（点击平滑推镜 1.55x + 渐变圆角壳 + 快捷键键帽）",
             lambda: None, checkable=True, dpr=dpr, lucide="sparkles")
-        _cinema_def = bool(C.load_settings().get("rec_cinema_zoom", False))
-        self.bcinema.setChecked(_cinema_def)
-        if _cinema_def:
-            self.bcinema.setIcon(icons.lucide_icon("sparkles", "#93c5fd", 20, dpr, sw=2.4))
         self.bcinema.toggled.connect(self._on_cinema_toggled)
         self.b1 = icons.tool_button("rec", "开始录制", self.start, color="#ef4444", dpr=dpr)
         self.bp = icons.tool_button("pause", "暂停录制（计时与写帧冻结，再点继续）",
                                     self.toggle_pause, color="#fbbf24", dpr=dpr)
         self.bp.hide()                         # 就绪态无录制可停：仅录制中显示
-        self.bstop = icons.tool_button("save", "停止并保存到本地目录", lambda: self.stop(copy=False),
-                                       color="#60a5fa", dpr=dpr)
-        self.bstop.hide()                        # 就绪态无录制可停：仅录制中显示（同 GIF 语义）
-        self.bok = icons.tool_button("confirm", "停止并复制视频到剪贴板 (Enter)", self._on_bok,
+        self.bok = icons.tool_button("confirm", "完成并保存视频（Enter）", self._on_bok,
                                      color="#2ecc71", dpr=dpr)
         self.bok.hide()
         self.bfps = _FpsPickerButton(self)
@@ -448,7 +573,6 @@ class RecBar(QWidget):
         lay.addWidget(self.bfps)
         lay.addWidget(self.b1)
         lay.addWidget(self.bp)      # ⏸ 暂停/继续：录制态出现
-        lay.addWidget(self.bstop)   # ⬇ 停止并保存：录制态出现，纯落盘不复制
         lay.addWidget(bx)           # × 在前，对号收尾最右——与 GIF 条/长截图条一致
         lay.addWidget(self.bok)
         self.bc.toggled.connect(self._sync_msg)
@@ -458,9 +582,8 @@ class RecBar(QWidget):
         self._dpr = 1.0
         self._cursor_on = True             # 指针合成开关的线程侧镜像（线程内不碰 widget）
         self._clickfx_on = True            # 点击高亮开关的线程侧镜像
-        self._cinema_on = _cinema_def
+        self._cinema_on = False
         self._cinema_tracker = None
-        self._cinema_rendering = False
         self._dpr_icon = dpr               # 换暂停/继续图标用
         self._sync_msg()
         self._paused = False               # 暂停态：计时与写帧冻结
@@ -475,7 +598,9 @@ class RecBar(QWidget):
         self.started_at = 0
         self.path = None
         self._temporary_path = None
-        self._copy_pending = False
+        self._finishing = False
+        self._save_pending = False
+        self.finish_note = ""
         self._completed = False
         self.frames = 0
         self._cw = self._ch = 0                # 编码器尺寸（缩放选区时帧需归一）
@@ -501,8 +626,7 @@ class RecBar(QWidget):
 
     # ---------- 状态反馈 ----------
     def _on_bok(self):
-        """对号停止并复制视频文件引用，临时载体留在内部缓存。"""
-        self.stop(copy=True)
+        self.stop()
 
     def _place_toolbar(self):
         """有选区时贴选区，尺寸变化后重排；全屏模式停在打开时所在屏顶部。"""
@@ -522,7 +646,7 @@ class RecBar(QWidget):
 
     def pick_region(self):
         """框选录制范围（复用截图框选）；Esc 取消回到控制条。"""
-        if self.writer or self._capturing or self._copy_pending:
+        if self.writer or self._capturing or self._finishing or self._save_pending:
             return                            # 录制期间固定屏幕；仍可拖动/缩放当前边框
         self.hide()
         self._close_live()                     # 重选前收起旧边框和压暗层，不遮挡新的截图框选。
@@ -599,9 +723,6 @@ class RecBar(QWidget):
 
     def _on_cinema_toggled(self, on):
         self._cinema_on = bool(on)
-        s = C.load_settings()
-        s["rec_cinema_zoom"] = self._cinema_on
-        C.save_settings(s)
         self.bcinema.setIcon(icons.lucide_icon(
             "sparkles", "#93c5fd" if on else icons.STROKE, 20, getattr(self, "_dpr_icon", None), sw=2.4))
         self.bcinema.setToolTip(
@@ -691,7 +812,6 @@ class RecBar(QWidget):
         self.msg.setText(msg)
         self.msg.setStyleSheet("color:#f4645f;font-size:12.5px;background:transparent;")
         self.dot.set_active(False)
-        self.bstop.hide()
         self.bok.hide()
         self.bp.hide()
         self._paused = False
@@ -704,6 +824,8 @@ class RecBar(QWidget):
 
     # ---------- 录制 ----------
     def start(self):
+        if self.writer or self._finishing or self._save_pending:
+            return
         missing = missing_deps()
         if missing:
             if missing == ["mf"]:
@@ -757,13 +879,12 @@ class RecBar(QWidget):
                 except Exception:
                     self._cinema_tracker = None
             self.tick.start()
-            self.b1.hide()                      # 录制态：开始钮让位给 ⏸/⬇/✓（GIF 式）
+            self.b1.hide()
             self.bfps.setEnabled(False)         # 当前 MP4 固定按选定帧率编码
             self.bcinema.setEnabled(False)
             self.bp.show()
             self.br.setEnabled(False)
             self.br.setToolTip("录制中可拖动或缩放边框；重新框选请先结束本次录制")
-            self.bstop.show()
             self.bok.show()
             self.adjustSize()                        # 新按钮亮相，条宽自适应
             self.msg.setStyleSheet("")          # 清掉上次 fail 的红字样式
@@ -842,122 +963,135 @@ class RecBar(QWidget):
             else:
                 self._sync_msg()
 
-    def stop(self, copy=False):
-        """对号只复制内部缓存的视频；下载才移动到指定保存目录。"""
-        if self._completed:
+    def stop(self):
+        """Finish encoding, optionally render effects, and publish the local MP4."""
+        if self._completed or self._finishing or not self.path:
             return
-        self._stop_capture()
+        self._finishing = True
+        self._capturing = False
+        writer, tracker = self.writer, self._cinema_tracker
+        if self._engine is not None:
+            self._engine.stop_event.set()
         self.tick.stop()
         self.dot.set_active(False)
         self._close_live()
-        if self.writer:
-            try:
-                self.writer.close()
-            except Exception:
-                self.msg.setText("视频生成失败，请重试")
-                self.adjustSize()
-                return
-            self.writer = None
-        self._engine = None
-        if self.sct:
-            self.sct.close()
-            self.sct = None
-        cinema_events = None
-        if self._cinema_tracker is not None:
-            try:
-                cinema_events = self._cinema_tracker.stop()
-            except Exception:
-                cinema_events = None
-            self._cinema_tracker = None
-        if self._cinema_rendering:
-            return
-        if self.path and os.path.isfile(self.path) and os.path.getsize(self.path) > 0:
-            if self._cinema_on and cinema_events is not None:
-                self._cinema_rendering = True
-                for b in (self.bstop, self.bp, self.bok, self.bx):
-                    b.setEnabled(False)
-                self.msg.setText("正在合成电影感缩放与键帽… 0%")
-                self.adjustSize()
-                raw_path = self.path
-                cinema_out = C.clipboard_media_path("录屏_电影感", ".mp4")
-                show_k = bool(C.load_settings().get("rec_cinema_keys", True))
-                est_frames = max(1, int(self.frames or round(self._elapsed() * float(self.fps))))
-                holder = {"done": False, "ok": False, "pct": 0, "err": ""}
-
-                def _work():
-                    try:
-                        from recorder_cinema import render_cinema_mp4
-                        holder["ok"] = bool(render_cinema_mp4(
-                            raw_path, cinema_out, cinema_events,
-                            fps=float(self.fps), show_keys=show_k,
-                            progress=lambda p: holder.__setitem__("pct", p),
-                            total_frames=est_frames,
-                        ))
-                    except Exception as exc:
-                        holder["ok"] = False
-                        holder["err"] = str(exc)
-                    finally:
-                        holder["done"] = True
-
-                threading.Thread(target=_work, name="jj-cinema-render", daemon=True).start()
-                poll = QTimer(self)
-                poll.setInterval(80)
-
-                def _poll():
-                    if not holder["done"]:
-                        self.msg.setText(f"正在合成电影感缩放与键帽… {holder['pct']}%")
-                        return
-                    poll.stop()
-                    self._cinema_rendering = False
-                    for b in (self.bstop, self.bp, self.bok, self.bx):
-                        b.setEnabled(True)
-                    if holder["ok"] and os.path.isfile(cinema_out) and os.path.getsize(cinema_out) > 0:
-                        old_raw = self.path
-                        self.path = self._temporary_path = cinema_out
-                        try:
-                            os.remove(old_raw)
-                        except OSError:
-                            pass
-                    elif holder["err"]:
-                        self.on_error(f"电影感合成失败（已保留原视频）：{holder['err'][:120]}")
-                    self._finalize_media(copy)
-
-                poll.timeout.connect(_poll)
-                poll.start()
-                return
-            self._finalize_media(copy)
-        else:
-            self.close()
-            self.on_error("未生成视频文件")
-
-    def _finalize_media(self, copy):
-        copied = bool(copy and copy_file_to_clipboard(self.path))
-        if copy and not copied:
-            self._copy_pending = True
-            self.msg.setText("复制失败，请再点对号重试；视频已保留")
-            self.adjustSize()
-            return
-        if not copy:
-            try:
-                self.path = C.publish_media_file(self.path, videos_dir())
-            except Exception:
-                self._copy_pending = True
-                self.msg.setText("保存失败，请检查目录后重试；视频已保留")
-                self.adjustSize()
-                return
-        C.release_clipboard_media(self._temporary_path)
-        self._copy_pending = False
-        self._completed = True
-        self.bstop.hide()
         self.bp.hide()
-        self.bok.hide()
-        self.close()
-        self.on_done(self.path, copied)
+        for button in (self.bok, self.bx, self.bc, self.bh):
+            button.setEnabled(False)
+        cinema = self._cinema_on and not self._save_pending
+        screen = self.region_screen or self._toolbar_screen
+        self.hide()
+        if self._notice is not None:
+            self._notice.show_processing(screen, cinema=cinema)
+        fps = self.fps
+        job = {"done": False, "msg": "", "source": self.path, "saved": None,
+               "writer_closed": writer is None, "ready": self._save_pending, "note": self.finish_note}
+
+        def work():
+            try:
+                if writer is not None:
+                    writer.close()
+                    job["writer_closed"] = True
+                events = None
+                if tracker is not None:
+                    try:
+                        events = tracker.stop()
+                    except Exception:
+                        pass
+                if not os.path.isfile(job["source"]) or not os.path.getsize(job["source"]):
+                    job["msg"] = "未生成视频，请重新录制"
+                    return
+                job["ready"] = True
+                if cinema:
+                    self._render_finished_video(job, events, fps, writer.frames if writer else 0)
+                job["saved"] = C.publish_media_file(job["source"], C.videos_dir())
+            except Exception:
+                job["msg"] = ("保存失败，视频已暂存 · 可重试"
+                              if job["ready"] else "暂未生成视频 · 可重试")
+            finally:
+                job["done"] = True
+
+        def poll():
+            if not job["done"]:
+                return
+            timer.stop()
+            timer.deleteLater()
+            self._finishing = False
+            if job["writer_closed"]:
+                self._engine = self.writer = self._cap_thread = self._cinema_tracker = None
+            self.finish_note = job["note"]
+            self._temporary_path = job["source"]
+            if not job["saved"]:
+                self.path = job["source"]
+                self._save_pending = job["ready"]
+                self.msg.setText(job["msg"])
+                self.msg.setToolTip(self.path if self._save_pending else "")
+                self.bok.setToolTip("重试完成并保存视频（Enter）")
+                self.bok.setEnabled(True)
+                self.bx.setEnabled(True)
+                self.adjustSize()
+                if self._notice is not None:
+                    self._notice.hide()
+                self.show()
+                self.raise_()
+                return
+            self.path = job["saved"]
+            self._temporary_path = None
+            self._save_pending = False
+            self._completed = True
+            self.close()
+            if self._notice is not None:
+                self._notice.show_saved(self.path, screen, note=self.finish_note)
+            self.on_done(self.path, False)
+
+        timer = QTimer(self)
+        timer.setInterval(80)
+        timer.timeout.connect(poll)
+        timer.start()
+        # Let an explicit app exit finish the atomic save already in progress.
+        try:
+            threading.Thread(target=work, name="jj-recording-save", daemon=False).start()
+        except RuntimeError:
+            job.update(done=True, msg="暂时无法保存视频 · 可重试")
+
+    @staticmethod
+    def _render_finished_video(job, events, fps, frames):
+        output = None
+        raw = job["source"]
+        try:
+            from recorder_cinema import render_cinema_mp4
+            if events is None:
+                raise RuntimeError("录制事件不可用")
+            output = C.clipboard_media_path("录屏_电影感", ".mp4")
+            ok = render_cinema_mp4(
+                raw, output, events, fps=float(fps),
+                show_keys=bool(C.load_settings().get("rec_cinema_keys", True)),
+                total_frames=max(1, frames),
+            )
+            if not ok or not os.path.isfile(output) or not os.path.getsize(output):
+                raise RuntimeError("电影感视频未生成")
+            job["source"] = output
+        except Exception:
+            job["note"] = "电影感合成失败，已保存原始视频"
+        finally:
+            discard = raw if job["source"] != raw else output
+            if discard:
+                try:
+                    os.remove(discard)
+                except OSError:
+                    pass
+                C.release_clipboard_media(discard)
 
     def _cleanup(self):
         self._stop_capture()
         self.tick.stop()
         self._close_live()
+        if self._cinema_tracker is not None:
+            try:
+                self._cinema_tracker.stop()
+            except Exception:
+                pass
+            self._cinema_tracker = None
         if self.writer:
             try:
                 self.writer.close()
@@ -971,10 +1105,11 @@ class RecBar(QWidget):
             self.sct.close()
             self.sct = None
         if not self._completed and self._temporary_path:
-            try:
-                os.remove(self._temporary_path)
-            except OSError:
-                pass
+            if not self._save_pending:
+                try:
+                    os.remove(self._temporary_path)
+                except OSError:
+                    pass
             C.release_clipboard_media(self._temporary_path)
             self._temporary_path = None
             self.path = None
@@ -986,12 +1121,15 @@ class RecBar(QWidget):
         if ev.key() == Qt.Key_Escape:
             self._cancel_like_escape()
             return
-        if ev.key() in (Qt.Key_Return, Qt.Key_Enter) and (self.writer or self._copy_pending):
+        if ev.key() in (Qt.Key_Return, Qt.Key_Enter) and (self.writer or self.path):
             if not ev.isAutoRepeat():
                 self._on_bok()           # 回车＝对号，失败时重试缓存中的视频
             return
         super().keyPressEvent(ev)
 
     def closeEvent(self, ev):
+        if self._finishing:
+            ev.ignore()
+            return
         self._cleanup()
         ev.accept()

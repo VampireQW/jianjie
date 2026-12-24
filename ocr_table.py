@@ -523,14 +523,126 @@ def save_grid_xlsx(grid: List[List[str]], path: str):
         zf.writestr("xl/worksheets/sheet1.xml", sheet)
 
 
-def show_table_preview_dialog(
-    grid: List[List[str]],
-    engine_label: str = "",
-    parent=None,
-    theme: str = "light",
-    on_toast=None,
-):
-    """R339 双光学主题微表格预览与微调弹窗：一键复制为 Excel / Markdown 或保存 .xlsx。"""
+def show_table_recognition(image, parent=None, theme="light", on_toast=None, screen=None):
+    """Show a responsive recognition window, then reuse it for the editable grid."""
+    from queue import Empty, SimpleQueue
+    from threading import Event, Thread
+    from PIL import Image
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtGui import QCursor, QGuiApplication
+    from PySide6.QtWidgets import QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
+    import common as C
+    import glass_ui as G
+    from widgets import CardDialog
+
+    dlg = CardDialog("表", "提取表格", "本地离线识别", on_top=True, parent=parent, theme=theme)
+    dlg.setAttribute(Qt.WA_DeleteOnClose)
+    tokens = G.tokens(theme)
+    state = QWidget(dlg.body)
+    layout = QVBoxLayout(state)
+    layout.setContentsMargins(12, 12, 12, 16)
+    layout.setSpacing(10)
+    layout.setAlignment(Qt.AlignCenter)
+    title = QLabel("正在识别表格…", state)
+    title.setObjectName("tableRecognitionState")
+    title.setAlignment(Qt.AlignCenter)
+    title.setStyleSheet(f"color:{tokens['tx']};font-size:17px;font-weight:600;")
+    layout.addWidget(title)
+    detail = QLabel("提取文字并还原行列结构", state)
+    detail.setTextFormat(Qt.PlainText)
+    detail.setWordWrap(True)
+    detail.setAlignment(Qt.AlignCenter)
+    detail.setStyleSheet(f"color:{tokens['tx2']};font-size:12px;")
+    detail.setMinimumWidth(260)
+    detail.setMaximumWidth(390)
+    layout.addWidget(detail)
+    progress = QProgressBar(state)
+    progress.setAccessibleName("表格识别进度")
+    progress.setRange(0, 0)
+    progress.setTextVisible(False)
+    progress.setFixedSize(180, 5)
+    progress.setStyleSheet(
+        f"QProgressBar{{background:{tokens['accent_soft_css']};border:none;border-radius:2px;}}"
+        f"QProgressBar::chunk{{background:{tokens['accent']};border-radius:2px;}}"
+    )
+    layout.addWidget(progress, 0, Qt.AlignHCenter)
+    close = QPushButton("关闭", state)
+    close.clicked.connect(dlg.reject)
+    close.hide()
+    layout.addWidget(close, 0, Qt.AlignHCenter)
+    dlg.content_lay.addWidget(state, 1)
+
+    # Position once on the selection's monitor. The result keeps the same geometry.
+    screen = screen or QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+    if screen is not None:
+        area = screen.availableGeometry()
+        dlg.resize(min(780, area.width()), min(510, area.height()))
+        dlg.move(area.center() - dlg.rect().center())
+    else:
+        dlg.resize(780, 510)
+    dlg.show()
+    dlg.raise_()
+    C.force_foreground(dlg)
+
+    result = SimpleQueue()
+    dismissed = Event()
+
+    def recognize():
+        try:
+            import ocr_engine
+            with tempfile.TemporaryDirectory(prefix="jianjie-table-") as directory:
+                path = os.path.join(directory, "selection.png")
+                if image.isNull() or not image.save(path, "PNG"):
+                    result.put(([], "", "无法读取所选截图，请重新截图后再试。"))
+                    return
+                if dismissed.is_set():
+                    return
+                data = ocr_engine.recognize_boxes(path, prefer_pro=True)
+                if dismissed.is_set():
+                    return
+                with Image.open(path) as pixels:
+                    grid = extract_table_grid(data, pixels) if data.get("ok") else []
+                result.put((grid, data.get("engine_label", ""), data.get("error") or ""))
+        except Exception:
+            result.put(([], "", "识别时出现问题，请重新截图后再试。"))
+
+    timer = QTimer(dlg)
+    timer.setInterval(60)
+
+    def poll():
+        try:
+            grid, engine_label, error = result.get_nowait()
+        except Empty:
+            return
+        timer.stop()
+        if grid:
+            dlg._sub_lbl.setText(engine_label or "本地离线识别")
+            dlg.content_lay.removeWidget(state)
+            state.hide()
+            state.deleteLater()
+            _populate_table_preview(dlg, grid, theme, on_toast)
+            return
+        progress.hide()
+        title.setText("表格识别失败" if error else "没有识别到表格")
+        detail.setText(error or "请框选包含完整行列的表格，再试一次。")
+        close.show()
+
+    def finish(_):
+        dismissed.set()
+        timer.stop()
+
+    dlg.finished.connect(finish)
+    timer.timeout.connect(poll)
+    timer.start()
+    try:
+        Thread(target=recognize, name="jj-table-ocr", daemon=True).start()
+    except RuntimeError:
+        result.put(([], "", "暂时无法启动识别，请稍后重试。"))
+    return dlg
+
+
+def _populate_table_preview(dlg, grid: List[List[str]], theme="light", on_toast=None):
+    """Fill an existing recognition window with the table and export actions."""
     from PySide6.QtCore import QSize, Qt
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtWidgets import (
@@ -549,14 +661,10 @@ def show_table_preview_dialog(
     import glass_ui as G
     import icons
     import ocr_engine
-    from widgets import CardDialog
 
     cur_theme = "light" if theme == "light" else "dark"
     gt = G.tokens(cur_theme)
     is_dark = gt["is_dark"]
-
-    dlg = CardDialog("表", "提取表格", engine_label or "本地离线识别", on_top=True, parent=parent, theme=cur_theme)
-    dlg.resize(780, 510)
 
     top_row = QHBoxLayout()
     top_row.setSpacing(8)
@@ -733,4 +841,3 @@ def show_table_preview_dialog(
     btn_row.addWidget(b_close)
     btn_row.addWidget(b_excel)
     dlg.content_lay.addLayout(btn_row)
-    dlg.exec()
