@@ -1134,10 +1134,11 @@ class Controller(QObject):
 
     def _begin_panel_capture(self):
         self._panel_capture_ticket = self.panel.launch_session.hold()
-        if self._panel_capture_ticket is not None:
-            # Keep the window open behind the target application while its
-            # desktop image is captured; the return session restores its focus.
-            self.panel.lower()
+        if self.panel.isVisible():
+            # Hide the main panel before screen capture / selection so Windows
+            # cannot auto-activate and raise it above the target window when
+            # ShotOverlay closes or LongShotBar starts.
+            self.panel.hide()
 
     # ---- 任务清单（R87） ----
     def note(self, arg=""):
@@ -1706,12 +1707,14 @@ class Controller(QObject):
 
         def got(sel, scr):
             self.start_longshot(sel, scr)
-        self.pick_region(got)
+        self.pick_region(got, hotkey=(arg == "hotkey"))
 
     def start_longshot(self, sel, scr):
         """R105：启动滚动拼接条——热键路径（pick_region 框完）与截图工具条入口（选区已现成）共用。"""
         if sel is None:
             return
+        if self.panel.isVisible():
+            self.panel.hide()
         self._interrupt_task_nudge()
         self.long_bar = LongShotBar(on_finish=self.long_finished, on_cancel=self._long_cancelled,
                                      on_edit=self.long_edit, region=sel, screen=scr)
@@ -4803,7 +4806,7 @@ def smoke():
         _lb2._miss = 0
         _okfin = not _lb2._should_autofinish()
         _lb2._miss = _LSB.MISS_LIMIT + 1
-        _okfin = _okfin and _lb2._should_autofinish()
+        _okfin = _okfin and not _lb2._should_autofinish()
         _lb2.running = False
         # 编辑按钮路由：没开始＝条上提示不退出；开始后＝带长图/屏数回调进编辑器
         _lb2.long_arr = None

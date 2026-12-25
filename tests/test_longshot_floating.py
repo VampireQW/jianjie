@@ -140,6 +140,148 @@ class NestedScrollTests(unittest.TestCase):
             np.testing.assert_array_equal(state.long, saved)
         self.assertEqual(state.feed(self.frame(170))[0], 65)
 
+    def test_sidebar_bottom_icons_fill_clean_background_without_vertical_smear(self):
+        """Regression: bottom controls/icons in a fixed sidebar must NOT smear vertically."""
+        sidebar = self.sidebar.copy()
+        # Paint a bright blue button + white icon inside the bottom 24 rows of the sidebar.
+        sidebar[-22:-4, 30:140] = (59, 130, 246)
+        sidebar[-16:-10, 48:120] = (250, 250, 250)
+        sidebar[-20:-6, 170:250] = (239, 68, 68)
+
+        def make_frame(offset):
+            pane = np.vstack((self.header, self.page[offset:offset + self.viewport], self.footer))
+            return np.hstack((sidebar, pane))
+
+        state = _ColumnState(make_frame(0))
+        for offset in (90, 190, 310):
+            added, _score = state.feed(make_frame(offset))
+            self.assertGreater(added, 0)
+        self.assertEqual(len(state.long), 480 + 310)
+        # First viewport of sidebar preserved intact; area below it filled uniformly with (43, 43, 43).
+        np.testing.assert_array_equal(state.long[:480, :300], sidebar)
+        np.testing.assert_array_equal(state.long[480:, :300], np.full((310, 300, 3), 43, np.uint8))
+
+    def test_right_pane_scrolls_despite_sidebar_hover_and_subpixel_jitter(self):
+        """Regression: hover highlight or 1px jitter in fixed left sidebar must not break right scroll."""
+        def make_frame(offset, hover=False, jitter=False):
+            sb = self.sidebar.copy()
+            if hover:
+                sb[110:142, 16:280] = (64, 72, 92)  # 32px hovered sidebar menu row
+            if jitter:
+                sb[20, 10] = (90, 90, 90)
+                sb[410, 250] = (120, 120, 120)
+            pane = np.vstack((self.header, self.page[offset:offset + self.viewport], self.footer))
+            return np.hstack((sb, pane))
+
+        state = _ColumnState(make_frame(0))
+        self.assertEqual(state.feed(make_frame(88, hover=True, jitter=True))[0], 88)
+        self.assertEqual(state.feed(make_frame(196, hover=False, jitter=True))[0], 108)
+        self.assertEqual(state.feed(make_frame(290, hover=True, jitter=False))[0], 94)
+        self.assertEqual(len(state.long), 480 + 290)
+        # Left sidebar never duplicated below row 480.
+        np.testing.assert_array_equal(state.long[480:, :300], np.full((290, 300, 3), 43, np.uint8))
+
+    def test_right_pane_blank_margin_snaps_to_sidebar_border(self):
+        """Regression: blank white margin between dark sidebar and scrolling text stays white."""
+        margin_w = 28
+        right_page = np.full((1600, 660, 3), 255, np.uint8)
+        right_page[:, margin_w:] = self.page[:, margin_w:]
+
+        def make_frame(offset):
+            pane = np.vstack((self.header, right_page[offset:offset + self.viewport], self.footer))
+            return np.hstack((self.sidebar, pane))
+
+        state = _ColumnState(make_frame(0))
+        self.assertEqual(state.feed(make_frame(110))[0], 110)
+        self.assertEqual(state.feed(make_frame(220))[0], 110)
+        # Margin x=300..328 below row 480 must remain white (255), not painted sidebar gray (43).
+        np.testing.assert_array_equal(state.long[480:480 + 180, 300:300 + margin_w],
+                                      np.full((180, margin_w, 3), 255, np.uint8))
+        np.testing.assert_array_equal(state.long[480:, :300], np.full((220, 300, 3), 43, np.uint8))
+
+    def test_vertical_longshot_never_autofinishes_on_consecutive_misses(self):
+        """Regression: prolonged mismatch frames must not abort longshot mid-scroll."""
+        app = QApplication.instance() or QApplication([])
+        rng = np.random.default_rng(999)
+        bad_frame = rng.integers(0, 256, (480, 960, 3), dtype=np.uint8)
+        frames = [self.frame(0), self.frame(90)] + [bad_frame] * (LongShotBar.MISS_LIMIT + 5) + [self.frame(170)]
+        finished = []
+        with patch('longshot.grab_array', side_effect=frames), patch('longshot.QCursor.setPos'), \
+                patch('longshot.C.force_foreground'), patch('longshot.C.exclude_from_capture'):
+            bar = LongShotBar(lambda *args, **kwargs: finished.append(args), lambda: None,
+                              QRect(0, 0, 960, 480), app.primaryScreen(), lambda *a: None)
+            bar.timer.stop()
+            try:
+                for _ in frames[1:]:
+                    bar.grab()
+                self.assertTrue(bar.running)
+                self.assertFalse(finished)
+                # Recovered cleanly after returning to overlapping position.
+                self.assertEqual(len(bar.long_arr), 480 + 170)
+            finally:
+                bar.cancel()
+
+    def test_panel_hides_and_stays_hidden_when_starting_longshot_from_panel(self):
+        """Regression: launching longshot from MainPanel must hide panel so it cannot cover target window."""
+        from PySide6.QtWidgets import QWidget
+        from panel_lifecycle import PanelLaunchSession
+        app = QApplication.instance() or QApplication([])
+        panel = QWidget()
+        panel.show()
+        session = PanelLaunchSession(panel)
+        try:
+            self.assertTrue(panel.isVisible())
+            ticket_holder = {}
+            bar_holder = {}
+
+            def launch_long():
+                ticket_holder["t"] = session.hold()
+                if panel.isVisible():
+                    panel.hide()
+
+            session.launch(launch_long)
+            app.processEvents()
+            # Panel is hidden immediately upon clicking longshot (before selection overlay appears).
+            self.assertFalse(panel.isVisible())
+
+            # Simulate ShotOverlay closing and start_longshot creating LongShotBar.
+            with patch('longshot.grab_array', return_value=self.frame(0)), patch('longshot.QCursor.setPos'), \
+                    patch('longshot.C.force_foreground'), patch('longshot.C.exclude_from_capture'):
+                bar_holder["bar"] = LongShotBar(lambda *a, **k: None, lambda: None,
+                                                QRect(0, 0, 960, 480), app.primaryScreen(), lambda *a: None)
+                bar_holder["bar"].timer.stop()
+            session.release(ticket_holder["t"])
+            app.processEvents()
+            # Panel remains hidden while LongShotBar is active.
+            self.assertFalse(panel.isVisible())
+            bar_holder["bar"].cancel()
+            app.processEvents()
+            # Panel does not rudely jump back over user's window after finishing.
+            self.assertFalse(panel.isVisible())
+        finally:
+            session.stop()
+            panel.close()
+
+    def test_polluted_cold_start_frame_auto_reanchors_before_first_scroll(self):
+        """Regression: if Frame 0 catches a fading ShotOverlay mask, auto-reanchor once screen settles."""
+        app = QApplication.instance() or QApplication([])
+        clean0 = self.frame(0)
+        dimmed0 = (clean0.astype(np.float32) * 0.55).astype(np.uint8)
+        frames = [dimmed0, clean0, clean0, self.frame(100), self.frame(210)]
+        with patch('longshot.grab_array', side_effect=frames), patch('longshot.QCursor.setPos'), \
+                patch('longshot.C.force_foreground'), patch('longshot.C.exclude_from_capture'):
+            bar = LongShotBar(lambda *a, **k: None, lambda: None,
+                              QRect(0, 0, 960, 480), app.primaryScreen(), lambda *a: None)
+            bar.timer.stop()
+            try:
+                for _ in frames[1:]:
+                    bar.grab()
+                self.assertEqual(len(bar.long_arr), 480 + 210)
+                np.testing.assert_array_equal(bar.long_arr[:480, :300], self.sidebar)
+                np.testing.assert_array_equal(bar.long_arr[480:, :300], np.full((210, 300, 3), 43, np.uint8))
+            finally:
+                bar.cancel()
+
 
 if __name__ == '__main__':
     unittest.main()

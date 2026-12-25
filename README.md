@@ -21,7 +21,7 @@
 
 [下载 Windows 完整版](https://github.com/VampireQW/jianjie/releases/latest) · [访问官网](https://jianjie-4b7.pages.dev/)
 
-当前版本 **R348 · 2026-12-24**。修复带固定侧边栏页面的纵向长截图滚动识别，新增识别表格即时进度窗口；录屏默认关闭电影感特效并默认保存至本地，在全局提示位置以紧凑卡片提示合成进度、一键复制与打开文件夹。详见 [本次更新](docs/releases/R348.md)、[R343 更新](docs/releases/R343.md)、[R342 更新](docs/releases/R342.md)、[R341 更新](docs/releases/R341.md)、[R340 功能更新](docs/releases/R340.md)、[横向长截图](docs/releases/R307.md) 与 [MCP 使用说明](LOCAL_MCP.md)。
+当前版本 **R350 · 2026-12-25**。修复长截图首次打开滚动不生效（冷启动首帧竞态与自动重锚）、固定侧边栏竖向条纹花屏、右侧滚动失效与边界漂移、滚动中自动结束，以及点击主面板「长截图」后主面板置顶遮挡目标窗口的问题。详见 [本次更新](docs/releases/R350.md)、[R348 更新](docs/releases/R348.md)、[R343 更新](docs/releases/R343.md)、[R342 更新](docs/releases/R342.md)、[R341 更新](docs/releases/R341.md)、[R340 功能更新](docs/releases/R340.md)、[横向长截图](docs/releases/R307.md) 与 [MCP 使用说明](LOCAL_MCP.md)。
 
 ![简截主面板：截图、长截图、录屏、搜索和互传等功能入口](docs/screenshots/main-panel.png)
 
@@ -242,7 +242,7 @@ python -m PyInstaller --noconfirm --clean 简截.spec
 
 第三方组件及图标声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-[^memory]: 包体积按 R348 的 41,238,197 字节计算。iPhone 投屏首次另行下载约 114 MB 的媒体组件，后续本地复用。内存参考来自 R253 的一次历史运行快照，主程序与启动器工作集合计约 85.7 MiB，当次私有内存合计约 109.3 MiB。统计范围为这两个进程的工作集和私有内存。实际占用会随系统、图片大小、长截图长度和录制场景变化。
+[^memory]: 包体积按 R350 的 41,241,407 字节计算。iPhone 投屏首次另行下载约 114 MB 的媒体组件，后续本地复用。内存参考来自 R253 的一次历史运行快照，主程序与启动器工作集合计约 85.7 MiB，当次私有内存合计约 109.3 MiB。统计范围为这两个进程的工作集和私有内存。实际占用会随系统、图片大小、长截图长度和录制场景变化。
 
 ## 今日待办轻提醒与 MCP
 
