@@ -106,6 +106,44 @@ class NestedScrollTests(unittest.TestCase):
         pane = np.vstack((self.header, self.page[offset:offset + self.viewport], self.footer))
         return np.hstack((pane, self.sidebar) if right_sidebar else (self.sidebar, pane))
 
+    def test_narrow_table_repeated_rules_are_not_filled_as_a_sidebar(self):
+        page = self.page[:, :470]
+        state = _ColumnState(page[:480].copy())
+        for offset in (44, 88, 132, 164):
+            self.assertGreater(state.feed(page[offset:offset+480])[0], 0)
+        np.testing.assert_array_equal(state.long, page[:644])
+
+    def test_short_scroll_pane_with_large_fixed_sidebar(self):
+        def frame(offset):
+            image = np.full((480, 960, 3), 255, np.uint8)
+            image[:, :300] = self.sidebar
+            image[:, 300:480] = self.page[offset:offset+480, :180]
+            return image
+        state = _ColumnState(frame(0))
+        for offset in (44, 88, 108):
+            self.assertGreater(state.feed(frame(offset))[0], 0)
+        np.testing.assert_array_equal(state.long[:, 300:480], self.page[:588, :180])
+        self.assertTrue(np.all(state.long[480:, :300] == 43))
+
+    def test_dual_recovers_dimmed_start_and_scrolls_right_independently(self):
+        app = QApplication.instance() or QApplication([])
+        clean = np.hstack((self.sidebar, self.page[:480, :300]))
+        moved = np.hstack((self.sidebar, self.page[72:552, :300]))
+        frames = [(clean * .55).astype(np.uint8), clean, clean, moved]
+        with patch('longshot.grab_array', side_effect=frames), patch('longshot.QCursor.setPos'), \
+                patch('longshot.C.force_foreground'), patch('longshot.C.exclude_from_capture'):
+            bar = LongShotBar(lambda *a: None, lambda: None, QRect(0, 0, 600, 480), app.primaryScreen())
+            bar.timer.stop()
+            try:
+                bar.bcols.click()
+                for _ in frames[1:]:
+                    bar.grab()
+                np.testing.assert_array_equal(bar.long_arr[:, 300:], self.page[:552, :300])
+                np.testing.assert_array_equal(bar.long_arr[:480, :300], self.sidebar)
+                self.assertTrue(np.all(bar.long_arr[480:, :300] == 43))
+            finally:
+                bar.cancel()
+
     def test_fixed_side_panel_is_preserved_once_on_either_edge(self):
         app = QApplication.instance() or QApplication([])
         for right in (False, True):

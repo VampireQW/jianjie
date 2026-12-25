@@ -69,7 +69,7 @@ class HorizontalToolbarTests(unittest.TestCase):
 
     def test_direction_control_is_discoverable_and_horizontal_has_no_dual_actions(self):
         self.assertIn('纵向',self.bar.baxis.text())
-        self.assertEqual(self.bar.timer.interval(),400)
+        self.assertEqual(self.bar.timer.interval(),240)
         self.bar.bcols.click()
         self.bar.set_horizontal(True)
         self.assertEqual(self.bar.timer.interval(),150)
@@ -81,7 +81,7 @@ class HorizontalToolbarTests(unittest.TestCase):
         self.assertIsNone(self.bar._divider)
         self.assertIsNone(self.bar._scroll_link._configuration)
         self.bar.set_horizontal(False)
-        self.assertEqual(self.bar.timer.interval(),400)
+        self.assertEqual(self.bar.timer.interval(),240)
         self.assertFalse(self.bar.bcols.isHidden())
 
     def test_switching_to_horizontal_clears_an_active_link_session(self):

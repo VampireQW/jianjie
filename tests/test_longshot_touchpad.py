@@ -9,6 +9,21 @@ import longshot_link as link
 
 
 class TouchpadTests(unittest.TestCase):
+    def test_reversal_discards_pending_motion_and_same_direction_preserves_total(self):
+        steps = link.WheelSteps()
+        steps.add((50, 100), -120)
+        self.assertEqual(steps.take(), -20)
+        steps.add((50, 100), -120)
+        delivered = 0
+        while steps.remaining:
+            delivered += steps.take()
+        self.assertEqual(delivered, -220)
+        steps.add((50, 100), -120)
+        self.assertEqual(steps.take(), -20)
+        steps.add((50, 100), 120)
+        self.assertEqual(steps.remaining, 120)
+        self.assertEqual(steps.take(), 20)
+
     def test_system_wheel_stream_without_raw_reports_reaches_peer_once(self):
         class API:
             def __init__(self):self.posts=[]

@@ -2003,6 +2003,16 @@ class Controller(QObject):
     def _set_clip_paused(self, paused):
         self._clip_paused = bool(paused)
 
+    def _set_clip_sensitive_text(self, enabled):
+        settings = C.load_settings()
+        settings["clip_privacy_guard"] = not enabled
+        try:
+            C.save_settings(settings)
+        except OSError:
+            return False
+        self.S["clip_privacy_guard"] = not enabled
+        return True
+
     def clip(self, arg=""):
         # R123 + R340 + R342：图文混排剪贴板历史（点击即复制 + 悬停浮显操作 + 快捷键呼出）
         store = None if LITE else self._get_clip_text_store()
@@ -2011,7 +2021,9 @@ class Controller(QObject):
             on_edit_text=self._clip_edit_text, on_edit_img=self._clip_edit_img,
             on_delete=self._discard_clip_entry, on_send=self._send_exchange_entry,
             theme=self.S.get("theme", "light"), text_store=store,
-            on_toggle_pause=self._set_clip_paused, is_paused=getattr(self, "_clip_paused", False)))
+            on_toggle_pause=self._set_clip_paused, is_paused=getattr(self, "_clip_paused", False),
+            record_sensitive=self.S.get("clip_privacy_guard") is False,
+            on_toggle_sensitive=self._set_clip_sensitive_text))
 
     def clip_toggle(self, arg=""):
         """全局快捷键呼出/隐藏剪贴板历史窗口。"""
@@ -2080,14 +2092,18 @@ class Controller(QObject):
         if QGuiApplication.platformName() == "offscreen":
             return
         try:
-            txt = cb.text()
-            if not txt or not txt.strip() or txt == getattr(self, "_last_clip_text", None):
-                return
             import clipboard_pro
-            if self.S.get("clip_privacy_guard", True) and clipboard_pro.is_privacy_source():
+            source = clipboard_pro.foreground_app_info()
+            guard = self.S.get("clip_privacy_guard") is not False
+            if guard and clipboard_pro.is_privacy_source(source):
+                return
+            txt = cb.text()
+            if not txt or len(txt) > 200_000 or not txt.strip() or txt == getattr(self, "_last_clip_text", None):
+                return
+            if guard and clipboard_pro.is_sensitive_text(txt):
                 return
             self._last_clip_text = txt
-            proc, _ = clipboard_pro.foreground_app_info()
+            proc, _ = source
             src = proc.replace(".exe", "") if proc else ""
             self._get_clip_text_store().add_text(txt, source=src)
             w = getattr(self, "_clip_win", None)

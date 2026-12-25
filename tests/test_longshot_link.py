@@ -39,6 +39,16 @@ class LinkedToolbarTests(unittest.TestCase):
         bar.bcols.click()
         self.assertFalse(button.isHidden())
 
+    def test_grip_is_centered_and_only_grip_accepts_input(self):
+        self.bar.bcols.click()
+        grip = self.bar._divider
+        self.assertLess(grip.height(), self.bar.region.height())
+        self.assertEqual(grip.y() + grip.height() // 2,
+                         APP.primaryScreen().geometry().top() + self.bar.region.height() // 2)
+        self.assertEqual(self.bar._halo.divider_x, 200)
+        self.bar.bcols.click()
+        self.assertIsNone(self.bar._halo.divider_x)
+
     def linked(self):
         self.bar.bcols.click()
         self.bar.timer.start()
@@ -131,6 +141,23 @@ class WheelRoutingTests(unittest.TestCase):
             self.assertTrue(self.forwarder.forward(x,100,delta))
         self.assertEqual(self.api.posts,[(20,-120,(300,100)),(10,-15,(100,100)),(20,60,(300,100))])
 
+    def test_shared_window_splits_a_notch_evenly_without_doubling_either_side(self):
+        self.api.window_at = lambda point: 10
+        self.api.supports_smooth_wheel = lambda handle: True
+        f = WheelForwarder(self.api, self.forwarder.geometry, 999)
+        self.assertFalse(f.smooth_target((50, 100), -11))
+        self.assertTrue(f.smooth_target((50, 100), -120))
+        f.steps.add((50, 100), -120)
+        while f.steps.remaining:
+            f.send_step()
+        self.assertEqual(self.api.posts, [(10, -20, (50, 100)), (10, -20, (300, 100))] * 6)
+        f.steps.add((350, 100), 120)
+        f.send_step()
+        self.api.window_at = lambda point: 10 if point[0] >= 200 else 30
+        f.send_step()
+        self.assertEqual(f.steps.remaining, 0)
+        self.assertEqual(self.api.posts[-2:], [(10, 20, (350, 100)), (10, 20, (100, 100))])
+
     def test_outside_divider_and_modified_wheels_never_forward(self):
         for x,y,modified in ((-1,10,False),(400,10,False),(50,240,False),(200,10,False),
                               (209,10,False),(50,10,True)):
@@ -144,6 +171,14 @@ class WheelRoutingTests(unittest.TestCase):
         self.api.blocked=True
         self.assertFalse(self.forwarder.forward(50,100,-120))
         self.assertEqual(self.api.posts,[])
+
+    def test_toolbar_over_peer_uses_exposed_point_in_original_window(self):
+        self.api.process = lambda handle: 999 if handle == 99 else handle
+        self.api.window_at = lambda point: (10 if point[0] < 200 else
+                                            99 if point[1] > 200 else 20)
+        self.assertTrue(self.forwarder.forward(50, 220, -17))
+        self.assertEqual(self.api.posts, [(20, -17, (300, 120))])
+        self.assertFalse(self.forwarder.forward(350, 220, -17))
 
     def test_unavailable_original_windows_cannot_start_session(self):
         self.api.blocked=True

@@ -110,6 +110,13 @@ def _is_high_entropy_secret(token: str) -> bool:
     return _shannon_entropy(token) >= 3.5
 
 
+def contains_secret_text(text: str) -> bool:
+    """Reuse the screenshot engine's credential patterns without OCR or image processing."""
+    return any(pattern.search(text) for pattern in _PATTERNS["secret"]) or any(
+        _is_high_entropy_secret(match.group()) for match in _HIGH_ENTROPY_CAND_RE.finditer(text)
+    )
+
+
 def _looks_like_form_secret_value(text: str) -> bool:
     """判断位于密钥标签右侧同一行独立输入框内的文本是否像密钥/口令值。"""
     s = (text or "").strip()

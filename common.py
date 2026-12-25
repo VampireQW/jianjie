@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 APP_NAME = "简截"
 APP_VERSION = "4.13.7-win.1"
-APP_BUILD_ID = "R350"
+APP_BUILD_ID = "R354"
 
 
 def utility_window_flags(on_top=False):
@@ -487,7 +487,7 @@ DEFAULTS = {
     "rec_fps": 30,             # 录屏帧率：30 / 40 / 50 / 60
     "rec_cinema_keys": True,   # R340：电影感模式叠加快捷键键帽浮标
     "clip_text_enabled": True, # R340：剪贴板历史 2.0 图文全能记录
-    "clip_privacy_guard": True,# R340：剪贴板自动忽略密码管理器/隐私窗口
+    "clip_privacy_guard": True, # 按前台来源和文本特征过滤剪贴板历史
     "redact_mode": "mosaic",   # R340：一键脱敏默认样式 mosaic | fill（智能底色）
     "toast_corner": "bottom_right",
     "task_nudge_enabled": False,

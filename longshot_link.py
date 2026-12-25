@@ -1,4 +1,4 @@
-"""Optional dual-column wheel forwarding. No pointer moves, focus changes or polling."""
+"""Dual-column scrolling without moving the pointer or changing focus."""
 import ctypes as ct
 from ctypes import wintypes as W
 from collections import deque
@@ -60,21 +60,35 @@ def physical_geometry(screen, region, fraction):
     user.EnumDisplayMonitors.argtypes = [W.HDC, ct.POINTER(W.RECT), callback_type, W.LPARAM]
     user.GetMonitorInfoW.argtypes = [W.HMONITOR, ct.POINTER(MonitorInfo)]
     found = []
+    by_geometry = []
+    g = screen.geometry()
+    scale = screen.devicePixelRatio() or 1.
     def visit(handle, dc, rectangle, data):
         info = MonitorInfo(); info.size = ct.sizeof(info)
-        if user.GetMonitorInfoW(handle, ct.byref(info)) and info.name.casefold() == screen.name().casefold():
+        if user.GetMonitorInfoW(handle, ct.byref(info)):
             r = info.monitor
-            found.append((r.left, r.top, r.right, r.bottom))
+            bounds = (r.left, r.top, r.right, r.bottom)
+            if info.name.casefold() == screen.name().casefold():
+                found.append(bounds)
+            # Qt can expose the EDID display name instead of the Win32 device
+            # name. Windows keeps the monitor origin in native desktop pixels.
+            if (r.left == g.x() and r.top == g.y()
+                    and abs(r.right - r.left - round(g.width() * scale)) <= 2
+                    and abs(r.bottom - r.top - round(g.height() * scale)) <= 2):
+                by_geometry.append(bounds)
         return True
     callback = callback_type(visit)
-    if not user.EnumDisplayMonitors(None, None, callback, 0) or len(found) != 1:
+    if not user.EnumDisplayMonitors(None, None, callback, 0):
+        raise OSError('未能定位截图屏幕，请重新框选后开启联动。')
+    if not found:
+        found = by_geometry
+    if len(found) != 1:
         raise OSError('未能定位截图屏幕，请重新框选后开启联动。')
     if region is None:
-        g = screen.geometry()
         local = (0, 0, g.width(), g.height())
     else:
         local = (region.x(), region.y(), region.width(), region.height())
-    return scaled_geometry(found[0], local, screen.devicePixelRatio() or 1., fraction)
+    return scaled_geometry(found[0], local, scale, fraction)
 
 
 class SystemMouseEvent(ct.Structure):
@@ -131,6 +145,9 @@ class _Windows:
         u.DefWindowProcW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
         u.DefWindowProcW.restype = ct.c_ssize_t
         u.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+        u.SetTimer.argtypes = [W.HWND, W.WPARAM, W.UINT, ct.c_void_p]
+        u.SetTimer.restype = W.WPARAM
+        u.KillTimer.argtypes = [W.HWND, W.WPARAM]
         u.GetMessageW.argtypes = [ct.POINTER(W.MSG), W.HWND, W.UINT, W.UINT]
         u.DispatchMessageW.argtypes = [ct.POINTER(W.MSG)]
         u.DispatchMessageW.restype = ct.c_ssize_t
@@ -147,6 +164,7 @@ class _Windows:
         u.GetAncestor.argtypes = [W.HWND, W.UINT]
         u.GetAncestor.restype = W.HWND
         u.GetWindowThreadProcessId.argtypes = [W.HWND, ct.POINTER(W.DWORD)]
+        u.GetClassNameW.argtypes = [W.HWND, W.LPWSTR, ct.c_int]
         u.GetAsyncKeyState.argtypes = [ct.c_int]
         u.GetAsyncKeyState.restype = ct.c_short
         k.GetModuleHandleW.argtypes = [W.LPCWSTR]
@@ -166,23 +184,83 @@ class _Windows:
     def post_wheel(self, handle, delta, point):
         return bool(self.user.PostMessageW(handle, 0x20a, *wheel_parameters(delta, point)))
 
+    def supports_smooth_wheel(self, handle):
+        name = ct.create_unicode_buffer(128)
+        self.user.GetClassNameW(handle, name, len(name))
+        return name.value.startswith('Qt5')
+
+
+class WheelSteps:
+    """Spread a mouse notch over short ticks. Keep fine touchpad deltas intact."""
+    def __init__(self):
+        self.point = None
+        self.remaining = 0
+
+    def add(self, point, delta):
+        if self.remaining * delta < 0:
+            self.remaining = 0
+        self.point = point
+        self.remaining += delta
+
+    def take(self):
+        amount = abs(self.remaining)
+        step = min(amount, max(20, (amount + 5) // 6))
+        delta = step if self.remaining > 0 else -step
+        self.remaining -= delta
+        return delta
+
+
 class WheelForwarder:
     """Only forward into the two original visible root windows, never an unrelated overlay."""
     def __init__(self, api, geometry, excluded_pid):
         self.api, self.geometry, self.excluded_pid = api, geometry, excluded_pid
-        handles = [api.window_at(point) for point in geometry.centers()]
+        handles = [self._target(point)[0] for point in geometry.centers()]
         if any(not handle or api.process(handle) == excluded_pid for handle in handles):
             raise OSError('请让左右两栏显示在选区内，再开启联动滚动。')
         self.roots = tuple(api.root(handle) for handle in handles)
         if not all(self.roots):
             raise OSError('未能定位左右窗口，请重新开启联动滚动。')
+        self.shared = handles[0] if handles[0] == handles[1] else None
+        self.smooth = bool(self.shared and api.supports_smooth_wheel(self.shared))
+        self.steps = WheelSteps()
+
+    def smooth_target(self, point, delta):
+        if not self.smooth or not delta or delta % 120:
+            return False
+        peer = self.geometry.peer(*point)
+        return (peer is not None and self.api.window_at(point) == self.shared
+                and self.api.window_at(peer) == self.shared)
+
+    def send_step(self):
+        point = self.steps.point
+        peer = self.geometry.peer(*point)
+        if (self.api.window_at(point) != self.shared or self.api.window_at(peer) != self.shared
+                or self.api.root(self.shared) != self.roots[0]):
+            self.steps.remaining = 0
+            return
+        delta = self.steps.take()
+        if not self.api.post_wheel(self.shared, delta, point) or not self.api.post_wheel(self.shared, delta, peer):
+            raise OSError('当前窗口无法接收联动滚动，请关闭后重新尝试。')
+
+    def _target(self, point):
+        """If the toolbar covers the peer, try an exposed spot in the same column."""
+        handle = self.api.window_at(point)
+        if handle and self.api.process(handle) == self.excluded_pid:
+            g = self.geometry
+            for fraction in (.5, .25, .75):
+                alternate = (point[0], g.top + int((g.bottom - g.top) * fraction))
+                candidate = self.api.window_at(alternate)
+                if candidate and self.api.process(candidate) != self.excluded_pid:
+                    return candidate, alternate
+        return handle, point
 
     def forward(self, x, y, delta, modified=False):
         target = self.geometry.peer(x, y)
         if target is None or not delta or modified:
             return False
         side = 0 if x < self.geometry.split else 1
-        source_handle, target_handle = self.api.window_at((x, y)), self.api.window_at(target)
+        source_handle = self.api.window_at((x, y))
+        target_handle, target = self._target(target)
         if (not source_handle or not target_handle
                 or self.api.process(source_handle) == self.excluded_pid
                 or self.api.process(target_handle) == self.excluded_pid
@@ -248,14 +326,16 @@ class WheelLink(QObject):
         name = 'JianJieLinkedScroll-%s-%x' % (os.getpid(), id(self))
 
         def detach():
+            if self._window:
+                u.KillTimer(self._window, 1)
             if self._hook:
                 u.UnhookWindowsHookEx(self._hook)
                 self._hook = 0
             self._packets.clear()
 
         def low_level(code, message, data):
-            # This callback only queues wheel data and always passes the original
-            # input onward. Window queries and forwarding run after it returns.
+            # Only replace a full notch when both points hit the same supported
+            # window. Otherwise pass the original input on as usual.
             try:
                 geometry, generation = self._configuration, self._generation
                 if (code == 0 and message == 0x20a and geometry is not None
@@ -264,9 +344,14 @@ class WheelLink(QObject):
                     packet = decode_system_wheel(code, message, event)
                     if packet is not None and geometry.peer(*packet[:2]) is not None:
                         modified = any(u.GetAsyncKeyState(key) & 0x8000 for key in (0x10, 0x11, 0x12, 1, 2, 4))
-                        if not modified and self._packets.add(generation, (*packet, False)):
-                            if not u.PostMessageW(self._window, api.WM_FORWARD, 0, 0):
-                                raise OSError('联动滚动暂时不可用，请重新开启。')
+                        if not modified:
+                            smooth = (forwarder is not None and generation == forwarder_generation
+                                      and forwarder.smooth_target(packet[:2], packet[2]))
+                            if self._packets.add(generation, (*packet, smooth)):
+                                if not u.PostMessageW(self._window, api.WM_FORWARD, 0, 0):
+                                    raise OSError('联动滚动暂时不可用，请重新开启。')
+                            if smooth:
+                                return 1
             except Exception as error:
                 self._notify_failure(error)
                 u.PostMessageW(self._window, api.WM_UPDATE, 0, 0)
@@ -281,6 +366,7 @@ class WheelLink(QObject):
                     u.PostQuitMessage(0)
                     return 0
                 if message == api.WM_UPDATE:
+                    u.KillTimer(window, 1)
                     geometry = self._configuration
                     self._packets.clear()
                     forwarder = WheelForwarder(api, geometry, os.getpid()) if geometry is not None else None
@@ -296,12 +382,30 @@ class WheelLink(QObject):
                     generation = self._generation
                     if forwarder_generation != generation:
                         return 0
-                    for packet in self._packets.take(generation):
+                    for x, y, delta, smooth in self._packets.take(generation):
                         if generation != self._generation:
                             self._packets.clear()
                             break
                         if forwarder is not None and forwarder.geometry == self._configuration and not self._closed:
-                            forwarder.forward(*packet)
+                            if smooth:
+                                steps = forwarder.steps
+                                idle = not steps.remaining
+                                steps.add((x, y), delta)
+                                if idle:
+                                    forwarder.send_step()
+                                    if steps.remaining and not u.SetTimer(window, 1, 12, None):
+                                        raise OSError('联动滚动计时器启动失败，请重新开启。')
+                            else:
+                                forwarder.steps.remaining = 0
+                                u.KillTimer(window, 1)
+                                forwarder.forward(x, y, delta)
+                    return 0
+                if message == 0x113 and parameter == 1:
+                    if (forwarder and forwarder_generation == self._generation and not self._closed
+                            and forwarder.steps.remaining):
+                        forwarder.send_step()
+                    if not forwarder or not forwarder.steps.remaining or forwarder_generation != self._generation:
+                        u.KillTimer(window, 1)
                     return 0
             except Exception as error:
                 self._notify_failure(error)
@@ -335,8 +439,8 @@ class WheelLink(QObject):
         except Exception as error:
             self._notify_failure(error)
         finally:
-            self._window = 0
             detach()
+            self._window = 0
             if window:
                 u.DestroyWindow(window)
             if atom:

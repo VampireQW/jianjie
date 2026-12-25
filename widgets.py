@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QCalendarWidget, Q
 import common as C
 import glass_ui as G
 import icons
+from polished_controls import SurfaceCheckBox
 
 BASE_QSS = """
 QWidget{background:#14151a;color:#f4f6fa;font-family:'Segoe UI','Microsoft YaHei UI';}
@@ -3340,7 +3341,8 @@ class ClipHistoryWindow(QWidget):
 
     def __init__(self, history, on_pin=None, on_edit_text=None, on_edit_img=None,
                  on_delete=None, on_send=None, theme="dark",
-                 text_store=None, on_toggle_pause=None, is_paused=False):
+                 text_store=None, on_toggle_pause=None, is_paused=False,
+                 record_sensitive=False, on_toggle_sensitive=None):
         super().__init__(None)
         self._theme = "light" if theme == "light" else "dark"
         self.setWindowTitle(f"{C.APP_NAME} · 剪贴板历史")
@@ -3349,6 +3351,7 @@ class ClipHistoryWindow(QWidget):
         self.history = history
         self.text_store = text_store
         self.on_toggle_pause = on_toggle_pause
+        self.on_toggle_sensitive = on_toggle_sensitive
         self._paused = bool(is_paused)
         self.on_pin = on_pin
         self.on_edit_text = on_edit_text
@@ -3386,12 +3389,12 @@ class ClipHistoryWindow(QWidget):
         top_bar.addWidget(self._tab_track)
         top_bar.addStretch(1)
 
-        self.btn_pause = QPushButton("已暂停" if self._paused else "隐私监听", self)
+        self.btn_pause = QPushButton("已暂停" if self._paused else "暂停记录", self)
         self.btn_pause.setFixedHeight(30)
         self.btn_pause.setIconSize(QSize(13, 13))
         self.btn_pause.setCheckable(True)
         self.btn_pause.setChecked(self._paused)
-        self.btn_pause.setToolTip("自动忽略密码管理器与隐私窗口；点击可临时暂停或恢复剪贴板记录")
+        self.btn_pause.setToolTip("临时暂停或恢复剪贴板图片和文字记录")
         self.btn_pause.setCursor(Qt.PointingHandCursor)
         self.btn_pause.toggled.connect(self._on_pause_toggled)
         top_bar.addWidget(self.btn_pause)
@@ -3414,7 +3417,23 @@ class ClipHistoryWindow(QWidget):
         self._search_act = self.search_edit.addAction(
             icons.lucide_icon("search", "#64748b", 13, sw=2.0), QLineEdit.LeadingPosition)
         self.search_edit.textChanged.connect(self._rebuild_feed)
-        bl.addWidget(self.search_edit)
+        search_row = QHBoxLayout()
+        search_row.setSpacing(12)
+        search_row.addWidget(self.search_edit, 1)
+        self.sensitive_check = SurfaceCheckBox("记录敏感文本", self, theme=self._theme)
+        self.sensitive_check.setCursor(Qt.PointingHandCursor)
+        self.sensitive_check.setStyleSheet("background:transparent;font-size:12px;")
+        self.sensitive_check.setFixedWidth(30 + self.sensitive_check.fontMetrics().horizontalAdvance(
+            self.sensitive_check.text()))
+        self.sensitive_check.setToolTip(
+            "勾选后，密码等敏感文字也可能以明文保存在本机。\n"
+            "取消勾选后，按来源和内容特征过滤新复制的文字。\n"
+            "普通文字形式的密码可能漏判，复制前可暂停记录。")
+        self.sensitive_check.setChecked(record_sensitive)
+        self.sensitive_check.setVisible(self.text_store is not None and callable(on_toggle_sensitive))
+        self.sensitive_check.clicked.connect(self._on_sensitive_clicked)
+        search_row.addWidget(self.sensitive_check)
+        bl.addLayout(search_row)
 
         # 统一图文混排流
         self.scroll = QScrollArea()
@@ -3462,11 +3481,19 @@ class ClipHistoryWindow(QWidget):
 
     def _on_pause_toggled(self, paused):
         self._paused = bool(paused)
-        self.btn_pause.setText("已暂停" if self._paused else "隐私监听")
+        self.btn_pause.setText("已暂停" if self._paused else "暂停记录")
         self._sync_clip_icons()
         if callable(self.on_toggle_pause):
             self.on_toggle_pause(self._paused)
-        self._feedback("已暂停剪贴板记录" if self._paused else "已恢复剪贴板记录（自动忽略密码软件）")
+        self._feedback("已暂停剪贴板记录" if self._paused else "已恢复剪贴板记录")
+
+    def _on_sensitive_clicked(self, enabled):
+        if not self.on_toggle_sensitive(enabled):
+            self.sensitive_check.setChecked(not enabled)
+            self._feedback("设置保存失败，请重试")
+            return
+        self._feedback("敏感文字也可能以明文保存在本机" if enabled
+                       else "已开启来源和内容过滤，仅对新复制的文字生效")
 
     def _clear_unpinned_text(self):
         if self.text_store is None:
@@ -3602,6 +3629,7 @@ class ClipHistoryWindow(QWidget):
             "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:none;}"
         )
         self._sync_clip_icons()
+        self.sensitive_check.set_theme(self._theme)
         self.empty.setStyleSheet(f"color:{t['tx3']};font-size:12.5px;padding:44px 16px;background:transparent;")
         self.hint.setStyleSheet(f"color:{t['tx3']};font-size:11.5px;background:transparent;")
         for card in self._all_cards:

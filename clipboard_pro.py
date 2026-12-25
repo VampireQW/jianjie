@@ -10,6 +10,7 @@ import ctypes
 from ctypes import wintypes
 import hashlib
 import os
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -43,6 +44,35 @@ DEFAULT_PRIVACY_TITLES = (
 )
 
 
+_LABELED_PASSWORD = re.compile(
+    r"""(?i)(?:密码|口令|验证码|\b(?:password|passwd|pwd|passcode|otp|pin)\b)"""
+    r"""[\t ]*["']?[\t ]*[:：=为是][\t ]*["']?[^\s"']{4,}"""
+)
+_ORDER_NUMBER = re.compile(r"(?i)(?:order|sku|inv|po|no|id)[-_]?\d{4,}(?:[-_]\d+)*")
+_FILE_NAME = re.compile(r"(?i).*\.(?:docx?|xlsx?|pptx?|pdf|txt|csv|md|zip|png|jpe?g|mp4|py|js|json|exe)")
+_SHORTCUT = re.compile(r"(?i)(?:(?:ctrl|alt|shift|win|cmd)\+)+(?:[a-z0-9]|f\d{1,2})")
+
+
+def is_sensitive_text(text: str) -> bool:
+    """Best-effort local filtering for credentials copied from ordinary applications."""
+    from ocr_redact import contains_secret_text
+
+    if _LABELED_PASSWORD.search(text) or contains_secret_text(text):
+        return True
+    value = text.strip()
+    if not 6 <= len(value) <= 128 or not value.isascii() or not value.isprintable():
+        return False
+    if " " in value or "://" in value or _ORDER_NUMBER.fullmatch(value) or _FILE_NAME.fullmatch(value):
+        return False
+    if _SHORTCUT.fullmatch(value) or re.fullmatch(r"[^@]+@[^@]+\.[a-zA-Z]{2,}", value):
+        return False
+    if not any(c.isdigit() for c in value) or not any(c.isalpha() for c in value):
+        return False
+    # A standalone password-like value can be copied without its field label.
+    mixed_case = any(c.isupper() for c in value) and any(c.islower() for c in value)
+    return mixed_case or any(c in "!@#$%^&*+=?~" for c in value)
+
+
 def foreground_app_info() -> Tuple[str, str]:
     """返回当前前台窗口的 (进程名小写, 窗口标题小写)；非 win32 或异常时返回 ('', '')。"""
     if os.name != "nt":
@@ -68,9 +98,9 @@ def foreground_app_info() -> Tuple[str, str]:
         return "", ""
 
 
-def is_privacy_source() -> bool:
+def is_privacy_source(info=None) -> bool:
     """判断当前前台窗口是否为密码管理器或隐私窗口。"""
-    proc, title = foreground_app_info()
+    proc, title = info if info is not None else foreground_app_info()
     if any(p in proc for p in DEFAULT_PRIVACY_PROCS):
         return True
     if any(k in title for k in DEFAULT_PRIVACY_TITLES):

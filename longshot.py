@@ -27,6 +27,7 @@ from longshot_link import WheelLink, physical_geometry
 
 
 _MIN_COLUMN_FRACTION = 0.1
+_VERTICAL_INTERVAL_MS = 240
 
 
 def _flush_compositor():
@@ -235,6 +236,12 @@ def _row_offsets(previous, current):
     return votes
 
 
+def _rgb_difference(first, second):
+    """Max channel distance, without a per-pixel reduction over a three-item axis."""
+    delta = np.abs(first - second)
+    return np.maximum(np.maximum(delta[..., 0], delta[..., 1]), delta[..., 2])
+
+
 def _overlap_score(previous, current, previous_ink, current_ink, shift):
     """Compare the entire overlap where either viewport contains visible detail."""
     length = len(previous) - abs(shift)
@@ -245,7 +252,7 @@ def _overlap_score(previous, current, previous_ink, current_ink, shift):
     ink = previous_ink[old] | current_ink[new]
     if np.count_nonzero(ink) < 48 or np.count_nonzero(ink.any(axis=1)) < 5:
         return 0.0
-    difference = np.abs(previous[old] - current[new]).max(axis=2)
+    difference = _rgb_difference(previous[old], current[new])
     return float(np.mean(difference[ink] <= 12))
 
 
@@ -281,8 +288,8 @@ def _match_vertical_rows(prev, frame):
     candidates = {0}
     candidates.update(shift for shift, count in votes.most_common(8) if count >= 4)
     a, b = prev.astype(np.int16), frame.astype(np.int16)
-    a_ink = np.abs(a - np.median(a, axis=1, keepdims=True)).max(axis=2) >= 16
-    b_ink = np.abs(b - np.median(b, axis=1, keepdims=True)).max(axis=2) >= 16
+    a_ink = _rgb_difference(a, np.median(a, axis=1, keepdims=True)) >= 16
+    b_ink = _rgb_difference(b, np.median(b, axis=1, keepdims=True)) >= 16
 
     def verify(shifts):
         return [(_overlap_score(a, b, a_ink, b_ink, shift), shift) for shift in shifts]
@@ -327,7 +334,7 @@ def _snap_pane_margin(previous, left, right, y_lo, y_hi):
         if np.max(np.abs(pane_bg - side_bg)) > 16:
             while left > 0:
                 col = previous[ys, left - 1].astype(np.int16)
-                if int(np.ptp(col, axis=0).max()) > 12:
+                if np.count_nonzero(np.abs(col - pane_bg).max(axis=1) > 14) > len(ys) // 10:
                     break
                 col_med = np.median(col, axis=0)
                 if np.max(np.abs(col_med - pane_bg)) <= 14 and np.max(np.abs(col_med - side_bg)) > 14:
@@ -339,7 +346,7 @@ def _snap_pane_margin(previous, left, right, y_lo, y_hi):
         if np.max(np.abs(pane_bg - side_bg)) > 16:
             while right < width:
                 col = previous[ys, right].astype(np.int16)
-                if int(np.ptp(col, axis=0).max()) > 12:
+                if np.count_nonzero(np.abs(col - pane_bg).max(axis=1) > 14) > len(ys) // 10:
                     break
                 col_med = np.median(col, axis=0)
                 if np.max(np.abs(col_med - pane_bg)) <= 14 and np.max(np.abs(col_med - side_bg)) > 14:
@@ -373,17 +380,17 @@ def _active_scroll_columns(diff_mask, height):
 def _vertical_scroll_pane(previous, frame, columns, prev_sample, frame_sample, *, force_subpane=False):
     """Find a moving pane bordered by a substantial, stationary side panel."""
     height, width = frame.shape[:2]
-    changed_s = np.abs(prev_sample.astype(np.int16) - frame_sample.astype(np.int16)).max(axis=2) >= 10
+    changed_s = _rgb_difference(prev_sample.astype(np.int16), frame_sample) >= 10
     col_active_s = _active_scroll_columns(changed_s, height)
     active = np.flatnonzero(col_active_s)
-    if len(active) < max(12, len(columns) // 10):
+    if len(active) < 4:
         return slice(0, width)
     if not force_subpane and active[0] < len(columns) // 8 and len(columns) - 1 - active[-1] < len(columns) // 8:
         return slice(0, width)
 
     # Refine at full resolution using trimmed vertical-span filtering so jitter
     # or sidebar hover highlights never drag the pane boundary into the sidebar.
-    diff_full = np.abs(previous.astype(np.int16) - frame.astype(np.int16)).max(axis=2) >= 10
+    diff_full = _rgb_difference(previous.astype(np.int16), frame) >= 10
     moving = np.flatnonzero(_active_scroll_columns(diff_full, height))
     if not len(moving):
         return slice(0, width)
@@ -392,7 +399,7 @@ def _vertical_scroll_pane(previous, frame, columns, prev_sample, frame_sample, *
     y_lo = int(active_rows[0]) if len(active_rows) else height // 10
     y_hi = int(active_rows[-1]) + 1 if len(active_rows) else height * 9 // 10
     left, right = _snap_pane_margin(previous, left, right, y_lo, y_hi)
-    if right - left < max(64, width // 5):
+    if right - left < 40:
         return slice(0, width)
     # Only use an edge as a fixed panel when it contains stationary details;
     # an ordinary blank margin is part of the page.
@@ -400,7 +407,9 @@ def _vertical_scroll_pane(previous, frame, columns, prev_sample, frame_sample, *
         if side.stop - side.start >= max(32, width // 8):
             samples = columns[(columns >= side.start) & (columns < side.stop)]
             if len(samples):
-                profile = np.ptp(previous[:, samples], axis=0).max(axis=1)
+                # A horizontal rule repeated across an otherwise blank margin
+                # is part of the page, even if it repeats at the scroll step.
+                profile = np.ptp(previous[:, samples], axis=1).max(axis=1)
                 if np.count_nonzero(profile >= 16) >= 8:
                     return slice(left, right)
     return slice(0, width)
@@ -410,7 +419,7 @@ def _vertical_registration(previous, frame, locked_pane=None):
     width = frame.shape[1]
     columns = _vertical_sample_columns(width)
     prev_sample, frame_sample = previous[:, columns], frame[:, columns]
-    if np.array_equal(prev_sample, frame_sample):
+    if np.array_equal(prev_sample, frame_sample) and np.array_equal(previous, frame):
         return (0, 1.0, 0, 0), (locked_pane if locked_pane is not None else slice(0, width))
 
     def match_in(pane):
@@ -419,11 +428,32 @@ def _vertical_registration(previous, frame, locked_pane=None):
             return _match_vertical_rows(previous[:, pane_columns], frame[:, pane_columns])
         return _match_vertical_rows(prev_sample, frame_sample)
 
-    if locked_pane is not None and (locked_pane.start > 0 or locked_pane.stop < width):
-        return match_in(locked_pane), locked_pane
-
-    pane = _vertical_scroll_pane(previous, frame, columns, prev_sample, frame_sample)
+    pane = locked_pane or _vertical_scroll_pane(previous, frame, columns, prev_sample, frame_sample)
     result = match_in(pane)
+    if result[0] and (pane.start or pane.stop < width):
+        # Only pad an edge if its details are demonstrably fixed. Compare
+        # both alignments so repeated table rows cannot erase the page margin.
+        shift, _, top, bottom = result
+        end = len(frame) - bottom
+        bounds = [pane.start, pane.stop]
+        for index, side in enumerate((slice(0, pane.start), slice(pane.stop, width))):
+            if side.start == side.stop:
+                continue
+            xs = np.linspace(side.start, side.stop - 1, min(80, side.stop - side.start), dtype=int)
+            old = previous[top:end-shift, xs].astype(np.int16)
+            new = frame[top:end-shift, xs].astype(np.int16)
+            stationary = _rgb_difference(old, new) <= 8
+            displaced = _rgb_difference(previous[top+shift:end, xs], new) > 12
+            if np.count_nonzero(stationary & displaced) < 24:
+                bounds[index] = (0, width)[index]
+        pane = slice(*bounds)
+    if locked_pane is not None and result[0] is None:
+        # A sidebar can collapse or a new section can start scrolling.
+        alternate = _vertical_scroll_pane(previous, frame, columns, prev_sample, frame_sample)
+        if alternate != pane:
+            candidate = match_in(alternate)
+            if candidate[0] and candidate[1] >= .88:
+                return candidate, alternate
     if result[0] is None and pane.start == 0 and pane.stop == width:
         # Fallback: when full-width matching fails because a stationary sidebar
         # drags the overlap score down, isolate the dominant scrolling sub-pane.
@@ -448,26 +478,36 @@ def _refresh_floating_controls(result, previous, frame, shift, top, previous_end
         old = previous[:, x].astype(np.int16)
         new = frame[:, x].astype(np.int16)
         lower = max(height // 2, top)
-        stable = np.abs(old[lower:previous_end] - new[lower:previous_end]).max(axis=2) <= 8
+        stable = _rgb_difference(old[lower:previous_end], new[lower:previous_end]) <= 8
         displaced = np.zeros_like(stable)
         # Check both alignments so that the leading and trailing edges of a
         # button are detected even when the step is smaller than the button.
         start = max(lower, top + shift)
         if start < previous_end:
-            displaced[start-lower:] = np.abs(old[start:previous_end] - new[start-shift:previous_end-shift]).max(axis=2) > 12
+            displaced[start-lower:] = _rgb_difference(old[start:previous_end], new[start-shift:previous_end-shift]) > 12
         end = previous_end - shift
         if end > lower:
-            displaced[:end-lower] |= np.abs(new[lower:end] - old[lower+shift:previous_end]).max(axis=2) > 12
+            displaced[:end-lower] |= _rgb_difference(new[lower:end], old[lower+shift:previous_end]) > 12
         rows, columns = np.where(stable & displaced)
         if len(rows) < 24 or np.ptp(rows) < 5 or np.ptp(columns) < 5:
             continue
         left = x.start + max(0, int(columns.min()) - 2)
-        right = x.start + min(edge, int(columns.max()) + 3)
+        right = x.start + min(x.stop - x.start, int(columns.max()) + 3)
         start = max(lower, lower + int(rows.min()) - 2)
         end = min(previous_end, lower + int(rows.max()) + 3)
         for start_y, end_y in ((max(top, start - shift), end - shift), (start, end)):
             if end_y > start_y:
                 result[origin + start_y:origin + end_y, left:right] = frame[start_y:end_y, left:right]
+
+
+def _startup_reference(previous, candidate, frame):
+    """Before the first stitch, accept a settled repaint after the selector hides."""
+    if frame.shape != previous.shape:
+        return None, False
+    if candidate is not None and candidate.shape == frame.shape:
+        if float(np.abs(candidate.astype(np.int16) - frame.astype(np.int16)).mean()) < 1.0:
+            return None, True
+    return frame.copy(), False
 
 
 def _append_vertical(long_arr, previous, frame, footer_h, locked_pane=None, side_fills=None):
@@ -519,9 +559,7 @@ def _append_vertical(long_arr, previous, frame, footer_h, locked_pane=None, side
                     fill_padding(result[height:, fixed], style)
                 else:
                     fill_padding(result[pad_start:, fixed], style)
-    next_locked = locked_pane
-    if next_locked is None and (pane.start > 0 or pane.stop < frame.shape[1]):
-        next_locked = pane
+    next_locked = pane if pane.start or pane.stop < frame.shape[1] else None
     return shift, score, result, bottom, next_locked
 
 
@@ -538,6 +576,7 @@ class RegionHalo(QWidget):
         super().__init__(None)
         self._scr = QRect(screen.geometry())
         self._region = QRect(region).normalized()
+        self.divider_x = None
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
                             | Qt.Tool | Qt.WindowTransparentForInput)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
@@ -557,6 +596,8 @@ class RegionHalo(QWidget):
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(_HALO_GREEN), 2))
         p.drawRect(r.adjusted(-2, -2, 2, 2))   # 高亮线画在选区外沿，与录屏一致
+        if self.divider_x is not None:
+            p.drawLine(self.divider_x, r.top(), self.divider_x, r.bottom())
         p.end()
 
 
@@ -760,15 +801,14 @@ class LongShotBar(QWidget):
         lay.addWidget(b2)                              # × 在前，对号收尾最右
         lay.addWidget(b3)                              # ✓ 复制到剪贴板，最右（同 GIF 条）
         self.timer = QTimer(self)
-        self.timer.setInterval(400)    # R105：800→400——滚动与拍点错开是「预览偶尔不实时」的主因；
-                                       # 节拍加密后两拍滚动量减半，重叠不足（匹配失败丢内容）概率同降
+        self.timer.setInterval(_VERTICAL_INTERVAL_MS)  # 缩短触摸板连续滚动时两帧之间的位移
         self.timer.timeout.connect(self.grab)
         self._right_cancel = C.CaptureRightCancel(self, self.cancel, live=True)
         self.running = False
         self.long_arr = None
         self._prev = None
         self.frames = 0
-        self._miss = 0                     # 连续重叠识别失败帧数（唯一自动收尾依据）
+        self._miss = 0                     # 只用于提示，不自动结束
         self._foot_stripped = False        # 首帧烙进的粘性底栏是否已剔除
         self._footer_h = 0                 # 输出中保留的固定底部高度
         self._locked_pane = None           # 锁定单栏内识别到的滚动区边界，防侧边栏抖动花屏
@@ -876,7 +916,7 @@ class LongShotBar(QWidget):
 
     def start(self):
         self._saved_pos = QCursor.pos()
-        scr = self.screen()
+        scr = self._toolbar_screen
         g = scr.geometry()
         reg = self.region
         if reg is not None and reg.width() > 4:
@@ -886,7 +926,12 @@ class LongShotBar(QWidget):
             cx, cy = g.center().x(), g.center().y()
         QCursor.setPos(cx, cy)             # 光标先落进区域，再等合成器落定后抓首帧
         _flush_compositor()
-        self.long_arr = grab_array(self.screen(), self.region)
+        self.long_arr = grab_array(scr, self.region)
+        if not self.long_arr.size:
+            self.msg.setText("等待页面显示…")
+            self.running = True
+            self.timer.start()
+            return
         self._prev = self.long_arr.copy()
         self._preview.set_arr(self.long_arr)     # 预览先亮出首帧
         self.frames = 1
@@ -931,13 +976,24 @@ class LongShotBar(QWidget):
                 or (self._divider is not None and self._divider._dragging)):
             return
         try:
-            frame = grab_array(self.screen(), self.region)
+            frame = grab_array(self._toolbar_screen, self.region)
         except Exception:
             frame = None
         if frame is None or not frame.size:
             self._miss = min(self.MISS_LIMIT, self._miss + 1)
             self.msg.setText("暂时无法捕获页面，请继续慢滑或手动完成" if self._horizontal
                              else "暂时无法捕获页面，请继续慢滚或点 ✓ 完成")
+            return
+        if not self.long_arr.size:
+            self.long_arr = frame
+            self._prev = frame.copy()
+            self.frames = 1
+            self.b_save.setEnabled(True)
+            self.b_fin.setEnabled(True)
+            self.dot.set_active(True)
+            self._preview.set_arr(frame)
+            self.update_stat()
+            self.msg.setText("请向下慢滚，简截自动拼接")
             return
         if self._horizontal:
             self._grab_horizontal(frame)
@@ -971,10 +1027,9 @@ class LongShotBar(QWidget):
             # Cold-start self-healing: if Frame 0 caught a fading ShotOverlay or
             # Mica focus repaint and the next two startup frames settle cleanly,
             # re-anchor Frame 0 so the user's first scroll stitches normally.
-            if not self._appended and self._startup_ticks <= 3 and frame.shape == self._prev.shape:
-                cand = self._pending_reanchor
-                if cand is not None and cand.shape == frame.shape and float(
-                        np.abs(cand.astype(np.int16) - frame.astype(np.int16)).mean()) < 1.0:
+            if not self._appended and self._startup_ticks <= 3:
+                self._pending_reanchor, settled = _startup_reference(self._prev, self._pending_reanchor, frame)
+                if settled:
                     self.long_arr = frame.copy()
                     self._prev = frame.copy()
                     self._preview.set_arr(self.long_arr)
@@ -983,7 +1038,6 @@ class LongShotBar(QWidget):
                     self.msg.setText("请向下慢滚，简截自动拼接")
                     self.update_stat()
                     return
-                self._pending_reanchor = frame.copy()
             else:
                 self._pending_reanchor = None
             self._miss = min(self.MISS_LIMIT, self._miss + 1)
@@ -1008,14 +1062,14 @@ class LongShotBar(QWidget):
             return True
         appended = self._appended or (self._colL is not None and
                                      (self._colL.appended or self._colR.appended))
-        if appended or not self.running:
+        if appended or not self.running or self._prev is None:
             self.baxis.setChecked(self._horizontal)
             return False
         if self._dual:
             self.bcols.setChecked(False)
             self.toggle_dual()
         self._horizontal = enabled
-        self.timer.setInterval(150 if enabled else 400)
+        self.timer.setInterval(150 if enabled else _VERTICAL_INTERVAL_MS)
         self.baxis.setChecked(enabled)
         self.baxis.setText("横向" if enabled else "纵向")
         self.baxis.setToolTip("横向拼接：先到页面最左侧，再向右慢滑；支持触摸板双指或页面横向滚动条" if enabled
@@ -1060,6 +1114,7 @@ class LongShotBar(QWidget):
             self.bcols.setChecked(False)
             return
         if self.long_arr is None or self._prev is None:
+            self.bcols.setChecked(False)
             return
         if self.bcols.isChecked():
             self._dual = True
@@ -1078,12 +1133,13 @@ class LongShotBar(QWidget):
             self._colL.prev = self._prev[:, :dx].copy()
             self._colR.prev = self._prev[:, dx:].copy()
             self._prev_full = self._prev
-            scr = self._screen or QGuiApplication.primaryScreen()
+            scr = self._toolbar_screen
             if scr is not None:
                 region = self.region
                 if region is None:
                     g = scr.geometry()
                     region = QRect(0, 0, g.width(), g.height())
+                    self._halo = RegionHalo(scr, region)
                 self._divider = _DividerHandle(scr, region, self._div, self)
             self.msg.setText("双栏模式 · 左右栏各自向下慢滚，分栏线可拖")
         else:
@@ -1140,7 +1196,7 @@ class LongShotBar(QWidget):
             self._scroll_link.configure(None)
             return
         try:
-            geometry = physical_geometry(self._screen or self.screen(), self.region, self._div)
+            geometry = physical_geometry(self._toolbar_screen, self.region, self._div)
             self._scroll_link.configure(geometry)
         except (OSError, ValueError) as error:
             self._link_failed(str(error))
@@ -1148,15 +1204,17 @@ class LongShotBar(QWidget):
     def _grab_dual(self, frame):
         """双栏态抓帧：左右栏各喂半帧——哪半变了哪半推进，静止半栏 prev 未变早退，不猜光标。"""
         dx = self._dx()
+        old_left, old_right = self._colL.long, self._colR.long
         la, _ls = self._colL.feed(frame[:, :dx])
         ra, _rs = self._colR.feed(frame[:, dx:])
+        if old_left is not self._colL.long or old_right is not self._colR.long:
+            self.long_arr = self._compose()
+            self._preview.set_arr(self.long_arr)
         if la > 0 or ra > 0:
             self._lock_direction()
             self._miss = 0
             side = "双栏" if la > 0 and ra > 0 else ("左栏" if la > 0 else "右栏")
             self.msg.setText(f"拼接中 · {side} +{max(la, ra)} 行")
-            self.long_arr = self._compose()
-            self._preview.set_arr(self.long_arr)
         elif la == 0 and ra == 0:
             self._miss = 0
             self.msg.setText("等待滚动…")
@@ -1309,6 +1367,9 @@ class LongShotBar(QWidget):
         if self._divider is not None:
             self._divider.close()
             self._divider = None
+            if self._halo is not None:
+                self._halo.divider_x = None
+                self._halo.update()
 
     def update_stat(self):
         if self._dual and self._colL is not None:            # R119 双栏态分栏计数
@@ -1321,7 +1382,7 @@ class LongShotBar(QWidget):
 
     def _require_arr(self):
         """编辑/完成都要求已捕获内容；没开始就点＝条上提示，不打断。"""
-        if self.long_arr is None:
+        if self.long_arr is None or not self.long_arr.size:
             self.msg.setText("尚未拼到内容，请向下慢滚")
             return False
         return True
@@ -1404,7 +1465,7 @@ class _ColumnState:
     """单栏拼接状态机：匹配跳过固定底部，输出保留一次；每栏独立更新与去重。"""
 
     __slots__ = ("long", "prev", "frames", "foot_stripped", "appended", "footer_h",
-                 "locked_pane", "side_fills")
+                 "locked_pane", "side_fills", "startup_ticks", "pending_reanchor")
 
     def __init__(self, first_frame):
         self.long = first_frame
@@ -1415,6 +1476,8 @@ class _ColumnState:
         self.footer_h = 0
         self.locked_pane = None
         self.side_fills = {}
+        self.startup_ticks = 0
+        self.pending_reanchor = None
 
     def feed(self, frame):
         """喂一帧 → (追加行数, score)；0=无新内容；-1=重叠识别失败。"""
@@ -1422,6 +1485,16 @@ class _ColumnState:
             self.long, self.prev, frame, self.footer_h,
             locked_pane=self.locked_pane, side_fills=self.side_fills,
         )
+        if not self.appended:
+            self.startup_ticks += 1
+            if added < 0 and self.startup_ticks <= 3:
+                self.pending_reanchor, settled = _startup_reference(self.prev, self.pending_reanchor, frame)
+                if settled:
+                    self.long = frame.copy()
+                    self.prev = self.long.copy()
+                    return 0, 1.0
+            else:
+                self.pending_reanchor = None
         if added > 0:
             self.long = result
             self.footer_h = bh
@@ -1686,13 +1759,10 @@ class _HorizontalState:
 
 
 class _DividerHandle(QWidget):
-    """分栏拖柄：20px 鼠标区域包住 2px 竖线，拼接前可左右拖动调整分栏位置。
-
-    选区高亮框整窗点击穿透（不挡滚轮），分栏线因此做成独立小窗——只有这条线吃鼠标；
-    一旦任一栏追加过内容即锁定（宽度重切会让 stitch_pair 宽高不匹配全失联）。"""
+    """分隔线由穿透鼠标的选区框绘制，只有中央握柄接收拖动。"""
 
     W = 20
-    GRIP_W = 8
+    H = 36
 
     def __init__(self, screen, region, frac, owner):
         super().__init__(None)
@@ -1714,22 +1784,25 @@ class _DividerHandle(QWidget):
 
     def _place(self, frac):
         self._frac = frac
-        x = self._scr.left() + self._region.x() + int(self._region.width() * frac) - self.W // 2
-        self.setGeometry(x, self._scr.top() + self._region.y(), self.W, self._region.height())
+        x = self._region.x() + round(self._region.width() * frac)
+        height = min(self.H, self._region.height())
+        y = self._region.y() + (self._region.height() - height) // 2
+        self.setGeometry(self._scr.left() + x - self.W // 2, self._scr.top() + y, self.W, height)
+        halo = self._owner._halo
+        if halo is not None:
+            halo.divider_x = x
+            halo.update()
 
     def paintEvent(self, ev):
         p = QPainter(self)
-        # Windows 分层窗口会穿透 alpha=0 的像素；保留几乎不可见的底色让整条命中区可拖。
-        hit_color = QColor(_HALO_GREEN)
-        hit_color.setAlpha(1)
-        p.fillRect(self.rect(), hit_color)
         p.setRenderHint(QPainter.Antialiasing, True)
         cx = self.width() // 2
-        p.setPen(QPen(QColor(_HALO_GREEN), 2))
-        p.drawLine(cx, 0, cx, self.height())
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(_HALO_GREEN))
-        p.drawRoundedRect(QRectF(cx - self.GRIP_W / 2, 6, self.GRIP_W, 22), 3, 3)
+        p.drawRoundedRect(QRectF(self.rect()), 7, 7)
+        p.setPen(QPen(QColor("#103d2b"), 1.5))
+        for offset in (-3, 0, 3):
+            p.drawLine(cx + offset, self.height() // 2 - 6, cx + offset, self.height() // 2 + 6)
         p.end()
 
     def refresh_locked(self):
