@@ -1602,7 +1602,9 @@ class Controller(QObject):
             dialog.deleteLater()
 
         dialog.finished.connect(_finished)
-        area = self.panel.screen().availableGeometry()
+        screen = self.panel.screen()
+        dialog.fit_to_screen(screen)
+        area = screen.availableGeometry()
         x = area.left() + max(12, (area.width() - dialog.width()) // 2)
         y = area.top() + max(12, (area.height() - dialog.height()) // 2)
         dialog.move(x, y)
@@ -2371,6 +2373,8 @@ def retheme(panel):
     import panel as _PNM
     for _hb in panel.findChildren(_PNM._HoverIconBtn):
         _hb.retint(panel.pal)
+    panel._refresh_dpr_assets()
+    panel._place_support_entry()
     for _w, _, _ in getattr(panel, "rows", ()):
         _w.update()
     panel.update()
@@ -8199,7 +8203,7 @@ def main():
     ctl._autostart_action = auto_act
     auto_act.toggled.connect(ctl.set_autostart)
     menu.addAction(auto_act)
-    add("关于与支持简截…", lambda: ctl.about_support())
+    add("反馈与支持…", lambda: ctl.about_support())
     menu.addSeparator()
     add("退出简截", app.quit)
     tray.setContextMenu(menu)

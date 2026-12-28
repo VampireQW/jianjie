@@ -11,10 +11,10 @@ from ctypes import wintypes
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import (Qt, QTimer, QDate, QRect, QRectF, QSize, QPoint, QPointF, QEvent,
-                            QObject, QPropertyAnimation, QEasingCurve, Signal)
+                            QObject, QPropertyAnimation, QEasingCurve, Signal, SIGNAL)
 from PySide6.QtGui import (QColor, QFont, QGuiApplication, QImage, QImageReader, QKeySequence, QPainter,
                            QPen, QPixmap, QShortcut, QTextCursor)
-from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QCalendarWidget, QCheckBox, QDialog, QFrame,
+from PySide6.QtWidgets import (QAbstractButton, QBoxLayout, QButtonGroup, QCalendarWidget, QCheckBox, QDialog, QFrame,
                                QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QPlainTextEdit, QPushButton,
@@ -1504,9 +1504,9 @@ class AppSettingsDialog(CardDialog):
         support_row.setSpacing(12)
         stxt = QVBoxLayout()
         stxt.setSpacing(2)
-        stxt.addWidget(QLabel("关于与支持简截", frame))
+        stxt.addWidget(QLabel("反馈与支持", frame))
         sdesc = QLabel(
-            f"关注公众号「{WECHAT_OA_NAME}」获取更新 · 了解 ¥29 早期共创支持计划",
+            "问题反馈、早鸟共创、初代共创者和关于简截",
             frame,
         )
         sdesc.setWordWrap(True)
@@ -1520,7 +1520,7 @@ class AppSettingsDialog(CardDialog):
         self._fallback_about_dialog = None
 
         def _open_about_support():
-            if self.receivers(self.aboutSupportRequested) > 0:
+            if self.receivers(SIGNAL("aboutSupportRequested()")) > 0:
                 self.aboutSupportRequested.emit()
                 return
             dlg = self._fallback_about_dialog
@@ -1529,6 +1529,8 @@ class AppSettingsDialog(CardDialog):
                 self._fallback_about_dialog = dlg
             else:
                 dlg.apply_theme(self._theme)
+            if dlg.isMinimized():
+                dlg.showNormal()
             dlg.show()
             dlg.raise_()
             dlg.activateWindow()
@@ -1795,6 +1797,7 @@ class ThirdPartyNoticesDialog(CardDialog):
 
 
 WECHAT_OA_NAME = "KY的效率箱"
+FEEDBACK_GROUP = "1135225424"
 OFFICIAL_SITE_URL = "https://jianjie-4b7.pages.dev/"
 FEEDBACK_FORM_URL = "https://docs.qq.com/form/page/DY1pqck9pekF0eGJJ"
 
@@ -1824,235 +1827,328 @@ def resolve_wechat_oa_qr():
     return ""
 
 
+class CoCreatorsDialog(CardDialog):
+    """适合直接截图分享的公开署名名单。"""
+
+    def __init__(self, parent=None, theme="light"):
+        super().__init__("盾", "简截 JianJie", on_top=True, parent=parent, theme=theme)
+        self.setWindowTitle("简截 · 初代共创者")
+        self.setWindowModality(Qt.WindowModal)
+        self.btn_minimize.hide()
+        from polished_controls import crisp_window_shadow
+        crisp_window_shadow(self, self.body)
+
+        scroll = QScrollArea(self.body)
+        scroll.setObjectName("creatorScroll")
+        scroll.viewport().setObjectName("creatorViewport")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        page = QWidget()
+        page.setObjectName("creatorPage")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 8, 20, 10)
+        layout.setSpacing(12)
+        scroll.setWidget(page)
+        self.content_lay.addWidget(scroll, 1)
+
+        heading = self._label("初代共创者", "creatorTitle")
+        heading.setAlignment(Qt.AlignCenter)
+        layout.addWidget(heading)
+        self._rule(layout)
+
+        quote = QHBoxLayout()
+        quote.setSpacing(10)
+        mark = self._label("“", "creatorMark")
+        quote.addWidget(mark, 0, Qt.AlignTop)
+        message = QVBoxLayout()
+        message.setSpacing(6)
+        message.addWidget(self._label("也许你今天提出一个小需求，就会成为简截下个版本的新功能。\n"
+                                     "感谢你在它还不完美的时候就愿意支持它。", "creatorQuote"))
+        signed = self._label("—— KY", "creatorMeta")
+        signed.setAlignment(Qt.AlignRight)
+        message.addWidget(signed)
+        quote.addLayout(message, 1)
+        layout.addLayout(quote)
+
+        from co_creators import published_creators
+        for number, name, role in published_creators():
+            row = QFrame(page)
+            row.setObjectName("creatorRow")
+            fields = QHBoxLayout(row)
+            fields.setContentsMargins(14, 10, 14, 10)
+            fields.setSpacing(14)
+            fields.addWidget(self._label(f"No.{number}", "creatorNumber"))
+            fields.addWidget(self._label(name, "creatorName"), 1)
+            role_label = self._label(role, "creatorRole")
+            fields.addWidget(role_label)
+            layout.addWidget(row)
+
+        footer = self._label("这里只展示同意公开的共创者。", "creatorMeta")
+        footer.setAlignment(Qt.AlignCenter)
+        layout.addWidget(footer)
+        layout.addStretch(1)
+        screen = parent.screen() if parent is not None else self.screen()
+        area = screen.availableGeometry()
+        self.resize(min(550, area.width() - 24), min(365, area.height() - 24))
+        self.move(area.center() - self.rect().center())
+        self._close_btn.setAccessibleName("关闭")
+        self.apply_theme(theme)
+
+    @staticmethod
+    def _label(text, name):
+        label = QLabel(text)
+        label.setObjectName(name)
+        label.setTextFormat(Qt.PlainText)
+        label.setWordWrap(True)
+        return label
+
+    @staticmethod
+    def _rule(layout):
+        line = QFrame()
+        line.setObjectName("creatorRule")
+        line.setFixedHeight(1)
+        layout.addWidget(line)
+
+    def apply_theme(self, theme="light"):
+        super().apply_theme(theme)
+        t = G.tokens(self._theme)
+        dark = t["is_dark"]
+        ink = "#a9ccbd" if dark else "#315e4b"
+        line = "#3f4b48" if dark else "#c5d5ca"
+        row = "#202927" if dark else "#f3f7f4"
+        dpr = self.devicePixelRatioF()
+        icon = C.app_icon(round(20 * dpr))
+        icon.setDevicePixelRatio(dpr)
+        self._badge.setPixmap(icon)
+        self._badge.setStyleSheet("background:transparent;")
+        self.setStyleSheet(self._card_base_qss + f"""
+        QScrollArea#creatorScroll, QWidget#creatorViewport, QWidget#creatorPage {{
+          background:{t['window_css']}; border:0;
+        }}
+        QLabel#creatorTitle {{ font-size:26px; font-weight:700; }}
+        QFrame#creatorRule {{ background:{line}; }}
+        QLabel#creatorMark {{ color:{ink}; font-family:'Georgia'; font-size:36px; }}
+        QLabel#creatorQuote {{ color:{t['tx']}; font-size:14px; }}
+        QLabel#creatorMeta {{ color:{t['tx2']}; font-size:12px; }}
+        QFrame#creatorRow {{ background:{row}; border:1px solid {line}; border-radius:8px; }}
+        QLabel#creatorNumber {{ color:{ink}; font-family:'Consolas'; font-size:13px; font-weight:600; }}
+        QLabel#creatorName {{ font-size:19px; font-weight:700; }}
+        QLabel#creatorRole {{ color:{ink}; font-size:12px; font-weight:600; }}
+        """)
+
+
 class AboutSupportDialog(CardDialog):
-    """关于与支持简截：克制、零打扰的双栏卡片（左：免费更新与问题反馈；右：¥29 早期共创支持计划）。"""
+    """免费反馈与早鸟计划入口。"""
 
     def __init__(self, parent=None, theme="light", toast_cb=None):
         self._toast_cb = toast_cb
         self._notices_dialog = None
-        self._copy_reset_timer = None
-        super().__init__("盾", "关于与支持简截", f"v{C.APP_VERSION} · {C.APP_BUILD_ID}",
-                         on_top=True, parent=parent, theme=theme)
+        self._creators_dialog = None
+        super().__init__("盾", "反馈与支持 · 关于简截", "", on_top=True,
+                         parent=parent, theme=theme)
+        self.setWindowTitle("反馈与支持 · 关于简截")
         from polished_controls import crisp_window_shadow
         crisp_window_shadow(self, self.body)
-        if hasattr(self, "_crisp_shadow"):
-            self._crisp_shadow.set_theme(self._theme)
         self.setWindowModality(Qt.NonModal)
-        self.setFixedSize(760, 560)
 
-        # 顶部品牌头卡
-        self._brand_card = QFrame(self.body)
-        self._brand_card.setObjectName("aboutHeroCard")
-        bh = QHBoxLayout(self._brand_card)
-        bh.setContentsMargins(14, 11, 14, 11)
-        bh.setSpacing(12)
+        brand, brand_lay = self._card("aboutBrand")
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(10)
+        icon = QLabel(brand)
+        dpr = self.devicePixelRatioF()
+        pixmap = C.app_icon(round(32 * dpr))
+        pixmap.setDevicePixelRatio(dpr)
+        icon.setPixmap(pixmap)
+        brand_row.addWidget(icon)
+        brand_row.addWidget(self._label("简截 JianJie", "aboutHeading"))
+        brand_row.addStretch()
+        brand_row.addWidget(self._label(f"v{C.APP_VERSION} · {C.APP_BUILD_ID}", "aboutMuted"))
+        brand_lay.addLayout(brand_row)
+        self.content_lay.addWidget(brand)
 
-        self._brand_icon = QLabel(self._brand_card)
-        self._brand_icon.setFixedSize(40, 40)
-        self._brand_icon.setAlignment(Qt.AlignCenter)
-        dpr = max(1.0, self.devicePixelRatioF())
-        icon_pm = C.app_icon(round(40 * dpr))
-        icon_pm.setDevicePixelRatio(dpr)
-        self._brand_icon.setPixmap(icon_pm)
-        bh.addWidget(self._brand_icon)
+        self._overview, overview = self._scroll_page()
+        self.content_lay.addWidget(self._overview, 1)
+        columns = QBoxLayout(QBoxLayout.LeftToRight)
+        self._columns = columns
+        columns.setSpacing(12)
+        overview.addLayout(columns)
+        overview.addStretch()
 
-        btxt = QVBoxLayout()
-        btxt.setSpacing(2)
-        btop = QHBoxLayout()
-        btop.setContentsMargins(0, 0, 0, 0)
-        btop.setSpacing(8)
-        self._brand_name = QLabel("简截 JianJie", self._brand_card)
-        btop.addWidget(self._brand_name)
-        self._brand_ver = QLabel(f"v{C.APP_VERSION} · {C.APP_BUILD_ID}", self._brand_card)
-        btop.addWidget(self._brand_ver)
-        btop.addStretch(1)
-        btxt.addLayout(btop)
-        self._brand_slogan = QLabel("把日常小麻烦，一件件做成顺手的小工具", self._brand_card)
-        btxt.addWidget(self._brand_slogan)
-        bh.addLayout(btxt, 1)
-        self.content_lay.addWidget(self._brand_card)
+        feedback, left = self._card()
+        columns.addWidget(feedback, 1)
+        left.addWidget(self._label("问题反馈与内测", "aboutHeading"))
+        left.addWidget(self._label("遇到问题、想提需求或免费体验新版？", "aboutMuted"))
+        left.addSpacing(6)
+        left.addWidget(self._label(f"简截问题反馈 QQ 群 · {FEEDBACK_GROUP}", selectable=True))
+        self._copy_group_btn = self._button("复制 QQ 群号", lambda: self._copy(
+            self._copy_group_btn, "复制 QQ 群号", FEEDBACK_GROUP, "QQ 群号"))
+        left.addWidget(self._copy_group_btn, 0, Qt.AlignLeft)
+        left.addSpacing(6)
+        left.addWidget(self._label("不想加群？也可以直接填表。", "aboutMuted"))
+        self._feedback_btn = self._button("填写反馈表", self._open_feedback_form)
+        left.addWidget(self._feedback_btn, 0, Qt.AlignLeft)
+        left.addSpacing(6)
+        left.addWidget(self._label("说说你在做什么，最想省掉哪一步。两句话就够了。", "aboutMuted"))
+        left.addStretch()
 
-        # 中部左右双栏
-        cols = QHBoxLayout()
-        cols.setSpacing(12)
-
-        # ---- 左栏：免费更新与问题反馈 ----
-        self._left_card = QFrame(self.body)
-        self._left_card.setObjectName("aboutColCard")
-        lv = QVBoxLayout(self._left_card)
-        lv.setContentsMargins(16, 14, 16, 14)
-        lv.setSpacing(10)
-
-        lhead = QHBoxLayout()
-        lhead.setContentsMargins(0, 0, 0, 0)
-        lhead.setSpacing(8)
-        self._left_title = QLabel("免费更新与问题反馈", self._left_card)
-        lhead.addWidget(self._left_title)
-        self._left_tag = QLabel("公众号", self._left_card)
-        lhead.addWidget(self._left_tag)
-        lhead.addStretch(1)
-        lv.addLayout(lhead)
-
-        # 本地二维码展示框（纯白底圆角，保障深色模式扫码成功率）
-        qr_wrap = QHBoxLayout()
-        qr_wrap.addStretch(1)
-        self._qr_frame = QFrame(self._left_card)
-        self._qr_frame.setObjectName("aboutQrFrame")
-        self._qr_frame.setFixedSize(166, 166)
-        qrl = QVBoxLayout(self._qr_frame)
-        qrl.setContentsMargins(9, 9, 9, 9)
-        qrl.setSpacing(0)
-        self._qr_lbl = QLabel(self._qr_frame)
-        self._qr_lbl.setFixedSize(148, 148)
-        self._qr_lbl.setAlignment(Qt.AlignCenter)
+        support, right = self._card()
+        columns.addWidget(support, 1)
+        right.addWidget(self._label("支持简截 · 早鸟共创计划", "aboutHeading"))
+        right.addWidget(self._label("29 元／人 · 限 100 席 · 自愿参加", "aboutMuted"))
+        oa_card, oa_layout = self._card("aboutOa")
+        oa = QHBoxLayout()
+        oa.setSpacing(12)
+        oa_layout.addLayout(oa)
         qr_path = resolve_wechat_oa_qr()
-        if qr_path:
-            pm = QPixmap(qr_path)
-            if not pm.isNull():
-                scaled = pm.scaled(round(148 * dpr), round(148 * dpr),
-                                   Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                scaled.setDevicePixelRatio(dpr)
-                self._qr_lbl.setPixmap(scaled)
-            else:
-                self._qr_lbl.setWordWrap(True)
-                self._qr_lbl.setText("二维码加载失败\n请替换\nassets/ui/wechat_oa_qr.png")
-        else:
-            self._qr_lbl.setWordWrap(True)
-            self._qr_lbl.setText("公众号二维码占位\n请替换本地文件：\nassets/ui/wechat_oa_qr.png")
-        qrl.addWidget(self._qr_lbl)
-        qr_wrap.addWidget(self._qr_frame)
-        qr_wrap.addStretch(1)
-        lv.addLayout(qr_wrap)
+        qr_pixmap = QPixmap(qr_path) if qr_path else QPixmap()
+        if not qr_pixmap.isNull():
+            qr = QLabel(oa_card)
+            qr.setObjectName("aboutQr")
+            qr.setFixedSize(108, 108)
+            qr.setAlignment(Qt.AlignCenter)
+            qr.setAccessibleName("KY的效率箱公众号二维码")
+            qr_pixmap = qr_pixmap.scaled(round(100 * dpr), round(100 * dpr),
+                                         Qt.KeepAspectRatio, Qt.FastTransformation)
+            qr_pixmap.setDevicePixelRatio(dpr)
+            qr.setPixmap(qr_pixmap)
+            oa.addWidget(qr)
+        oa_info = QVBoxLayout()
+        oa_info.setSpacing(4)
+        oa_info.addWidget(self._label("公众号", "aboutMuted"))
+        oa_info.addWidget(self._label(WECHAT_OA_NAME, "aboutHeading", selectable=True))
+        oa_info.addWidget(self._label("回复「早鸟」了解详情"
+                                     if not qr_pixmap.isNull() else "微信搜索公众号，回复「早鸟」了解详情",
+                                     "aboutMuted"))
+        self._copy_oa_btn = self._button("复制公众号名", lambda: self._copy(
+            self._copy_oa_btn, "复制公众号名", WECHAT_OA_NAME, "公众号名"))
+        oa_info.addWidget(self._copy_oa_btn, 0, Qt.AlignLeft)
+        oa.addLayout(oa_info, 1)
+        right.addWidget(oa_card)
 
-        oa_row = QHBoxLayout()
-        oa_row.setSpacing(8)
-        self._oa_name_lbl = QLabel(f"公众号：{WECHAT_OA_NAME}", self._left_card)
-        oa_row.addWidget(self._oa_name_lbl, 1)
-        self._copy_oa_btn = QPushButton("复制公众号名", self._left_card)
-        self._copy_oa_btn.setObjectName("aboutSubBtn")
-        self._copy_oa_btn.setAutoDefault(False)
-        self._copy_oa_btn.setCursor(Qt.PointingHandCursor)
-        self._copy_oa_btn.clicked.connect(self._copy_oa_name)
-        oa_row.addWidget(self._copy_oa_btn)
-        lv.addLayout(oa_row)
+        self._creators_btn = self._button("查看初代共创者", self._open_creators, "aboutAccent")
+        right.addWidget(self._creators_btn, 0, Qt.AlignLeft)
 
-        self._left_desc = QLabel(
-            "扫码或搜一搜关注，回复【下载】获取最新更新；问题反馈与新功能建议，在公众号内反馈即可。",
-            self._left_card,
+        matching = self._label(
+            "想参加，请在公众号留言「我想参加」。KY 核对名额后私下告知加微信方式。"
+            "核实支持记录后，私下确认编号和署名意愿，可自愿加入简截早鸟共创群。"
+            "下载、反馈和普通内测无需付费。", "aboutMuted")
+        perks = (
+            "未来 Pro 版永久买断，正式推出后不用补差价",
+            "初代共创者专属编号，软件内永久鸣谢（自愿署名，可匿名）",
+            "参与首批 Pro 功能投票和产品设计讨论",
+            "优先体验开放测试的 Pro 新功能",
+            "获得《效率与 MCP 配置速查手册》",
         )
-        self._left_desc.setWordWrap(True)
-        lv.addWidget(self._left_desc)
-        lv.addStretch(1)
-        cols.addWidget(self._left_card, 10)
+        self._add_details(right, "五项权益与参与详情",
+                          [self._label("• " + perk) for perk in perks] + [matching])
+        right.addStretch()
 
-        # ---- 右栏：¥29 早期共创支持计划 ----
-        self._right_card = QFrame(self.body)
-        self._right_card.setObjectName("aboutColCard")
-        rv = QVBoxLayout(self._right_card)
-        rv.setContentsMargins(16, 14, 16, 14)
-        rv.setSpacing(9)
-
-        rhead = QHBoxLayout()
-        rhead.setContentsMargins(0, 0, 0, 0)
-        rhead.setSpacing(8)
-        self._right_title = QLabel("¥29 早期共创支持计划", self._right_card)
-        rhead.addWidget(self._right_title)
-        self._right_tag = QLabel("限 100 席 · 完全自愿", self._right_card)
-        rhead.addWidget(self._right_tag)
-        rhead.addStretch(1)
-        rv.addLayout(rhead)
-
-        self._point_badges = []
-        self._point_labels = []
-        points = [
-            ("1", "现有基础功能承诺永久免费、无广告；"),
-            ("2", "早期支持优先用于购置 Windows 官方代码签名证书（消除未签名弹窗）；"),
-            ("3", "锁定未来 Pro 永久买断授权（正式版预计 ¥59-¥99，早鸟不补差价）；"),
-            ("4", "拥有 Pro 首批功能投票权（电影感录屏 Pro / 框选即 AI / 职场 SOP 与表格套件 / 搜图剪贴板与进阶 MCP）并附赠《效率与 MCP 配置速查手册》。"),
-        ]
-        for num, desc in points:
-            prow = QHBoxLayout()
-            prow.setContentsMargins(0, 0, 0, 0)
-            prow.setSpacing(8)
-            badge = QLabel(num, self._right_card)
-            badge.setFixedSize(19, 19)
-            badge.setAlignment(Qt.AlignCenter)
-            self._point_badges.append(badge)
-            prow.addWidget(badge, 0, Qt.AlignTop)
-            lbl = QLabel(desc, self._right_card)
-            lbl.setWordWrap(True)
-            self._point_labels.append(lbl)
-            prow.addWidget(lbl, 1)
-            rv.addLayout(prow)
-
-        rv.addStretch(1)
-        self._cta_box = QFrame(self._right_card)
-        self._cta_box.setObjectName("aboutCtaBox")
-        cl = QHBoxLayout(self._cta_box)
-        cl.setContentsMargins(11, 9, 11, 9)
-        cl.setSpacing(8)
-        self._cta_lbl = QLabel(
-            f"关注左侧公众号「{WECHAT_OA_NAME}」后，回复【早鸟】即可参与支持。",
-            self._cta_box,
-        )
-        self._cta_lbl.setWordWrap(True)
-        cl.addWidget(self._cta_lbl, 1)
-        rv.addWidget(self._cta_box)
-        cols.addWidget(self._right_card, 13)
-
-        self.content_lay.addLayout(cols, 1)
-
-        # 底栏
         footer = QHBoxLayout()
         footer.setSpacing(8)
-        self._site_btn = QPushButton("访问官网", self.body)
-        self._site_btn.setObjectName("aboutLinkBtn")
-        self._site_btn.setAutoDefault(False)
-        self._site_btn.setCursor(Qt.PointingHandCursor)
-        self._site_btn.clicked.connect(self._open_official_site)
+        self._site_btn = self._button("访问官网", self._open_official_site, "aboutLinkBtn")
         footer.addWidget(self._site_btn)
-
-        self._feedback_btn = QPushButton("问题反馈与许愿", self.body)
-        self._feedback_btn.setObjectName("aboutLinkBtn")
-        self._feedback_btn.setAutoDefault(False)
-        self._feedback_btn.setCursor(Qt.PointingHandCursor)
-        self._feedback_btn.clicked.connect(self._open_feedback_form)
-        footer.addWidget(self._feedback_btn)
-
-        self._notice_btn = QPushButton("查看第三方开源许可声明", self.body)
-        self._notice_btn.setObjectName("aboutLinkBtn")
-        self._notice_btn.setAutoDefault(False)
-        self._notice_btn.setCursor(Qt.PointingHandCursor)
-        self._notice_btn.clicked.connect(self._open_notices)
+        self._notice_btn = self._button("查看第三方开源许可声明", self._open_notices, "aboutLinkBtn")
         footer.addWidget(self._notice_btn)
-
-        footer.addStretch(1)
-        self._close_ok_btn = QPushButton("关闭", self.body)
-        self._close_ok_btn.setObjectName("primary")
-        self._close_ok_btn.setAutoDefault(False)
-        self._close_ok_btn.setCursor(Qt.PointingHandCursor)
-        self._close_ok_btn.clicked.connect(self.accept)
+        footer.addStretch()
+        self._close_ok_btn = self._button("关闭", self.accept)
         footer.addWidget(self._close_ok_btn)
         self.content_lay.addLayout(footer)
-
         self.apply_theme(self._theme)
+        self.fit_to_screen()
 
-    def _copy_oa_name(self):
-        cb = QGuiApplication.clipboard()
-        if cb is not None:
-            cb.setText(WECHAT_OA_NAME)
-        self._copy_oa_btn.setText("已复制 ✓")
-        if self._copy_reset_timer is None:
-            self._copy_reset_timer = QTimer(self)
-            self._copy_reset_timer.setSingleShot(True)
-            self._copy_reset_timer.timeout.connect(lambda: self._copy_oa_btn.setText("复制公众号名"))
-        self._copy_reset_timer.start(2200)
-        msg = f"已复制公众号名「{WECHAT_OA_NAME}」，打开微信搜一搜即可关注"
+    def _card(self, name="aboutColCard"):
+        frame = QFrame(self.body)
+        frame.setObjectName(name)
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(8)
+        return frame, layout
+
+    def _scroll_page(self):
+        scroll = QScrollArea(self.body)
+        scroll.setObjectName("aboutScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.viewport().setObjectName("aboutViewport")
+        body = QWidget()
+        body.setObjectName("aboutPage")
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 0, 4, 2)
+        layout.setSpacing(10)
+        scroll.setWidget(body)
+        return scroll, layout
+
+    @staticmethod
+    def _label(text, name="aboutText", selectable=False):
+        label = QLabel(text)
+        label.setObjectName(name)
+        label.setTextFormat(Qt.PlainText)
+        label.setWordWrap(True)
+        if selectable:
+            label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+        return label
+
+    def _button(self, text, slot, name="aboutBtn"):
+        btn = QPushButton(text, self.body)
+        btn.setObjectName(name)
+        btn.setAutoDefault(False)
+        btn.setCursor(Qt.PointingHandCursor)
+        if slot is not None:
+            btn.clicked.connect(slot)
+        return btn
+
+    def _add_details(self, layout, title, labels):
+        detail = QWidget()
+        contents = QVBoxLayout(detail)
+        contents.setContentsMargins(0, 2, 0, 2)
+        contents.setSpacing(8)
+        for label in labels:
+            contents.addWidget(label)
+        button = self._button(f"展开{title}", None, "aboutLinkBtn")
+        button.setCheckable(True)
+        button.toggled.connect(detail.setVisible)
+        button.toggled.connect(lambda opened: button.setText(f"{'收起' if opened else '展开'}{title}"))
+        layout.addWidget(button, 0, Qt.AlignLeft)
+        layout.addWidget(detail)
+        detail.hide()
+
+    def fit_to_screen(self, screen=None):
+        area = (screen or self.screen()).availableGeometry()
+        self.resize(min(780, area.width() - 24), min(490, area.height() - 24))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "_columns"):
+            self._columns.setDirection(QBoxLayout.LeftToRight if self.width() >= 650 else QBoxLayout.TopToBottom)
+
+    def _open_creators(self):
+        dialog = self._creators_dialog
+        if dialog is None:
+            dialog = CoCreatorsDialog(parent=self, theme=self._theme)
+            self._creators_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _copy(self, button, title, value, field):
+        clipboard = QGuiApplication.clipboard()
+        copied = False
+        try:
+            if clipboard is not None:
+                clipboard.setText(value)
+                copied = clipboard.text() == value
+        except RuntimeError:
+            pass
+        timer = getattr(button, "_copy_timer", None)
+        if timer is None:
+            timer = QTimer(button)
+            timer.setSingleShot(True)
+            timer.timeout.connect(lambda: button.setText(title))
+            button._copy_timer = timer
+        button.setText("已复制" if copied else "请选择文字复制")
+        timer.start(1800)
         if callable(self._toast_cb):
-            try:
-                self._toast_cb(msg)
-            except Exception:
-                pass
+            self._toast_cb(f"已复制{field}" if copied else f"复制失败，请选中{field}手动复制")
 
     def _open_official_site(self):
         from PySide6.QtCore import QUrl
@@ -2077,86 +2173,37 @@ class AboutSupportDialog(CardDialog):
 
     def apply_theme(self, theme="light"):
         super().apply_theme(theme)
-        if not hasattr(self, "_brand_card"):
-            return
         t = G.tokens(self._theme)
-        is_dark = t["is_dark"]
-        cta_bg = "rgba(59,130,246,24)" if is_dark else "rgba(37,99,235,16)"
-        cta_bd = "rgba(96,165,250,64)" if is_dark else "rgba(37,99,235,52)"
-        link_hv = "rgba(255,255,255,14)" if is_dark else "rgba(37,99,235,18)"
-        sub_bg = "rgba(255,255,255,16)" if is_dark else "#e6ecf7"
-        sub_hv = "rgba(255,255,255,26)" if is_dark else "#d6e0f0"
+        dark = t["is_dark"]
+        accent_surface = "#1c365b" if dark else "#e5eeff"
+        accent_hover = "#274570" if dark else "#d6e5ff"
+        accent_text = "#b9d7ff" if dark else "#204fa5"
         self.setStyleSheet(self._card_base_qss + f"""
-        QFrame#aboutHeroCard, QFrame#aboutColCard {{
-          background:{t['group_bg_css']};
-          border:1px solid {t['group_border_css']};
-          border-radius:10px;
+        QFrame#aboutColCard, QFrame#aboutBrand {{
+          background:{t['group_bg_css']}; border:1px solid {t['group_border_css']}; border-radius:10px;
         }}
-        QFrame#aboutQrFrame {{
-          background:#ffffff;
-          border:1px solid {'rgba(255,255,255,40)' if is_dark else 'rgba(15,23,42,20)'};
-          border-radius:10px;
+        QFrame#aboutOa {{ background:{accent_surface}; border-radius:8px; }}
+        QLabel#aboutQr {{ background:#ffffff; border-radius:5px; }}
+        QLabel#aboutHeading {{ color:{t['tx']}; font-size:15px; font-weight:700; }}
+        QLabel#aboutMuted {{ color:{t['tx2']}; font-size:12px; }}
+        QScrollArea#aboutScroll, QWidget#aboutViewport, QWidget#aboutPage {{
+          background:{t['window_css']}; border:0;
         }}
-        QFrame#aboutCtaBox {{
-          background:{cta_bg};
-          border:1px solid {cta_bd};
-          border-radius:8px;
+        QPushButton#aboutAccent, QPushButton#aboutLinkBtn, QPushButton#aboutBtn {{
+          border:1px solid transparent; padding:6px 10px; text-align:left;
         }}
-        QPushButton#aboutSubBtn {{
-          background:{sub_bg};
-          color:{t['tx']};
-          border:none;
-          border-radius:7px;
-          padding:5px 11px;
-          font-size:11.5px;
-          font-weight:600;
+        QPushButton#aboutAccent {{ background:{accent_surface}; color:{accent_text}; font-weight:600; }}
+        QPushButton#aboutAccent:hover {{ background:{accent_hover}; }}
+        QPushButton#aboutLinkBtn {{ background:transparent; color:{accent_text}; font-weight:600; }}
+        QPushButton#aboutLinkBtn:hover {{ background:{accent_surface}; }}
+        QPushButton#aboutAccent:focus, QPushButton#aboutLinkBtn:focus, QPushButton#aboutBtn:focus {{
+          border-color:{t['accent']};
         }}
-        QPushButton#aboutSubBtn:hover {{ background:{sub_hv}; }}
-        QPushButton#aboutLinkBtn {{
-          background:transparent;
-          color:{t['accent']};
-          border:none;
-          border-radius:7px;
-          padding:6px 10px;
-          font-size:12px;
-          font-weight:600;
-        }}
-        QPushButton#aboutLinkBtn:hover {{ background:{link_hv}; }}
         """)
-        self._brand_name.setStyleSheet(f"color:{t['tx']};font-size:15px;font-weight:700;background:transparent;")
-        ver_bg = "rgba(255,255,255,14)" if is_dark else "#e8eef8"
-        self._brand_ver.setStyleSheet(
-            f"color:{t['tx2']};background:{ver_bg};border-radius:6px;padding:2px 8px;font-size:11px;font-weight:600;"
-        )
-        self._brand_slogan.setStyleSheet(f"color:{t['tx2']};font-size:12px;background:transparent;")
-        self._left_title.setStyleSheet(f"color:{t['tx']};font-size:13.5px;font-weight:700;background:transparent;")
-        self._right_title.setStyleSheet(f"color:{t['tx']};font-size:13.5px;font-weight:700;background:transparent;")
-        ltag_bg = "rgba(34,197,94,28)" if is_dark else "#dcfce7"
-        ltag_fg = "#86efac" if is_dark else "#15803d"
-        self._left_tag.setStyleSheet(
-            f"color:{ltag_fg};background:{ltag_bg};border-radius:6px;padding:2px 8px;font-size:11px;font-weight:600;"
-        )
-        rtag_bg = "rgba(59,130,246,32)" if is_dark else "#dbeafe"
-        rtag_fg = "#93c5fd" if is_dark else "#1d4ed8"
-        self._right_tag.setStyleSheet(
-            f"color:{rtag_fg};background:{rtag_bg};border-radius:6px;padding:2px 8px;font-size:11px;font-weight:600;"
-        )
-        self._qr_lbl.setStyleSheet("color:#475569;font-size:11px;background:transparent;")
-        self._oa_name_lbl.setStyleSheet(f"color:{t['tx']};font-size:13px;font-weight:700;background:transparent;")
-        self._left_desc.setStyleSheet(f"color:{t['tx2']};font-size:11.5px;line-height:1.45;background:transparent;")
-        bd_bg = "rgba(59,130,246,34)" if is_dark else "#dbeafe"
-        bd_fg = "#93c5fd" if is_dark else "#1d4ed8"
-        for b in self._point_badges:
-            b.setStyleSheet(
-                f"color:{bd_fg};background:{bd_bg};border-radius:9px;font-size:10.5px;font-weight:700;"
-            )
-        for lbl in self._point_labels:
-            lbl.setStyleSheet(f"color:{t['tx']};font-size:12px;background:transparent;")
-        self._cta_lbl.setStyleSheet(
-            f"color:{'#bfdbfe' if is_dark else '#1e40af'};font-size:12px;font-weight:600;background:transparent;"
-        )
-        if getattr(self, "_notices_dialog", None) is not None:
+        if self._notices_dialog is not None:
             self._notices_dialog.apply_theme(self._theme)
+        if self._creators_dialog is not None:
+            self._creators_dialog.apply_theme(self._theme)
 
 
 _PHONE_QR_SIDE = 128

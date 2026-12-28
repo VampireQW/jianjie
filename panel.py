@@ -11,7 +11,7 @@ import os
 
 from PySide6.QtCore import (QEasingCurve, QParallelAnimationGroup, QPoint, QPointF,
                             QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation, Signal)
-from PySide6.QtGui import (QBrush, QColor, QCursor, QFont, QFontMetrics, QGuiApplication,
+from PySide6.QtGui import (QBrush, QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QIcon, QPixmap,
                            QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient)
 from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
                                QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
@@ -791,7 +791,8 @@ class Panel(QWidget):
         else:
             self.setAttribute(Qt.WA_TranslucentBackground, True)
         # R335：方案 C 左右 Bento 物理分舱黄金尺寸（696 × 558，50/50 对称分舱 + 零纵滚 + 精简版本底栏）
-        self.setFixedSize(696, 558 if not LITE else 366)
+        self._base_height = 558 if not LITE else 366
+        self.setFixedSize(696, self._base_height)
         self.setFocusPolicy(Qt.StrongFocus)
         self._edge_resizer = None
         self._hero_cards = {}
@@ -829,6 +830,24 @@ class Panel(QWidget):
         if hasattr(self, "_storage_ic") and self._storage_ic is not None:
             t = self._gtok()
             self._storage_ic.setPixmap(icons.lucide("folder", t["tx3"], 14, dpr=dpr, sw=1.9))
+        if hasattr(self, "support_btn"):
+            bubble = QPixmap(round(16 * dpr), round(16 * dpr))
+            bubble.setDevicePixelRatio(dpr)
+            bubble.fill(Qt.transparent)
+            p = QPainter(bubble)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QPen(QColor("#b9d7ff" if self._gtok()["is_dark"] else "#204fa5"),
+                          1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            outline = QPainterPath(QPointF(4, 11))
+            outline.lineTo(2.5, 13.5)
+            outline.lineTo(7, 12)
+            outline.cubicTo(12, 12.5, 14, 10, 14, 7)
+            outline.cubicTo(14, 1, 2, 1, 2, 7)
+            outline.cubicTo(2, 9, 3, 10, 4, 11)
+            p.drawPath(outline)
+            p.drawLine(QPointF(5.5, 7), QPointF(10.5, 7))
+            p.end()
+            self.support_btn.setIcon(QIcon(bubble))
         for btn in self.findChildren(_HoverIconBtn):
             btn.update()
         self.update()
@@ -850,10 +869,12 @@ class Panel(QWidget):
                     font-family:'Segoe UI','Microsoft YaHei UI'; }}
         #footLbl {{ color:{t['tx3']}; font-size:11px;
                     font-family:'Segoe UI','Microsoft YaHei UI'; }}
-        #supportLink {{ background:transparent; color:{t['tx3']}; border:none;
-                        border-radius:5px; padding:1px 6px; font-size:11px;
-                        font-family:'Segoe UI','Microsoft YaHei UI'; }}
-        #supportLink:hover {{ background:{t['accent_soft_css']}; color:{t['accent']}; }}
+        #supportLink {{ background:{'#1c365b' if t['is_dark'] else '#e7efff'};
+                        color:{'#b9d7ff' if t['is_dark'] else '#204fa5'};
+                        border:1px solid transparent; border-radius:7px;
+                        padding:5px 11px; font-size:13px; font-weight:600; }}
+        #supportLink:hover {{ background:{'#274570' if t['is_dark'] else '#d8e7ff'}; }}
+        #supportLink:focus {{ border-color:{t['accent']}; }}
         #storageCard {{ background:transparent; border:none; border-radius:{C.UI_RADIUS}px; }}
         #storagePath {{ font-size:12px; color:{t['tx2']};
                         font-family:'Segoe UI','Microsoft YaHei UI'; }}
@@ -896,6 +917,17 @@ class Panel(QWidget):
         head.addWidget(self._logo)
         head.addLayout(brand_col)
         head.addStretch()
+        self.support_btn = QPushButton("反馈与支持")
+        self.support_btn.setObjectName("supportLink")
+        self.support_btn.setAutoDefault(False)
+        self.support_btn.setMinimumHeight(32)
+        self.support_btn.setIconSize(QSize(16, 16))
+        self.support_btn.setFocusPolicy(Qt.StrongFocus)
+        self.support_btn.setAccessibleName("反馈与支持")
+        self.support_btn.setCursor(Qt.PointingHandCursor)
+        self.support_btn.setToolTip("提问题、试新版，或支持简截")
+        self.support_btn.clicked.connect(lambda: self.fire("about_support", ""))
+        head.addWidget(self.support_btn)
 
         settings = _HoverIconBtn("settings", 16, sw=1.85, pal=self.pal)
         settings.setObjectName("iconBtn")
@@ -916,6 +948,13 @@ class Panel(QWidget):
         closeb.clicked.connect(self.hide)
         head.addWidget(closeb)
         lay.addLayout(head)
+        self._title_row = head
+        self._title_controls = (settings, gear, closeb)
+        self._title_brand = brand_col
+        self._title_second = QHBoxLayout()
+        self._title_second.addStretch()
+        lay.addLayout(self._title_second)
+        self._support_wrapped = False
 
         # 主体区（极简三段整齐秩序）
         self.scroll = QScrollArea()
@@ -987,13 +1026,6 @@ class Panel(QWidget):
         self._ver_lbl.setAttribute(Qt.WA_TransparentForMouseEvents)
         meta_row.addWidget(self._ver_lbl)
         meta_row.addStretch(1)
-        self.support_btn = QPushButton("更新反馈 / 支持简截")
-        self.support_btn.setObjectName("supportLink")
-        self.support_btn.setFocusPolicy(Qt.NoFocus)
-        self.support_btn.setCursor(Qt.PointingHandCursor)
-        self.support_btn.setToolTip("查看公众号更新、问题反馈问卷、早鸟支持计划与开源许可声明")
-        self.support_btn.clicked.connect(lambda: self.fire("about_support", ""))
-        meta_row.addWidget(self.support_btn)
         box.addLayout(meta_row)
         lay.addWidget(self.storage_card)
 
@@ -1260,6 +1292,28 @@ class Panel(QWidget):
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
         self._render_storage_paths()
+        if hasattr(self, "_title_row"):
+            self._place_support_entry()
+
+    def _place_support_entry(self):
+        head = self._title_row
+        controls = sum(btn.sizeHint().width() for btn in self._title_controls)
+        required = (self._logo.width() + self._title_brand.sizeHint().width()
+                    + self.support_btn.sizeHint().width() + controls + 6 * head.spacing())
+        wrap = required > self.width() - 40
+        if wrap == self._support_wrapped:
+            return
+        self._support_wrapped = wrap
+        if wrap:
+            head.removeWidget(self.support_btn)
+            self._title_second.addWidget(self.support_btn)
+        else:
+            self._title_second.removeWidget(self.support_btn)
+            head.insertWidget(3, self.support_btn)
+        extra = max(0, self._title_brand.sizeHint().height() - self._logo.height())
+        if wrap:
+            extra += self.support_btn.sizeHint().height() + 12
+        self.setFixedHeight(min(self._base_height + extra, self.screen().availableGeometry().height() - 16))
 
     # ---------- R330 键盘空间导航（方向键 / Tab / Enter / Esc） ----------
     def _set_kbd_focus(self, meth):
@@ -1425,7 +1479,17 @@ class Panel(QWidget):
         grp.start()
 
     def focusNextPrevChild(self, nxt):
-        self._kbd_step(1 if nxt else -1)
+        if not self._nav_order:
+            return super().focusNextPrevChild(nxt)
+        edge = self._nav_order[-1 if nxt else 0]
+        if self.support_btn.hasFocus():
+            self.setFocus(Qt.TabFocusReason if nxt else Qt.BacktabFocusReason)
+            self._set_kbd_focus(self._nav_order[0 if nxt else -1])
+        elif self._kbd_meth is None or self._kbd_meth == edge:
+            self._set_kbd_focus(None)
+            self.support_btn.setFocus(Qt.TabFocusReason if nxt else Qt.BacktabFocusReason)
+        else:
+            self._kbd_step(1 if nxt else -1)
         return True
 
     # ---------- 定位与拖动 ----------
@@ -1514,11 +1578,16 @@ class Panel(QWidget):
             ev.accept()
             return
         if k == Qt.Key_Tab:
-            self._kbd_step(1)
+            self.focusNextPrevChild(True)
             ev.accept()
             return
         if k == Qt.Key_Backtab:
-            self._kbd_step(-1)
+            self.focusNextPrevChild(False)
+            ev.accept()
+            return
+        if k in (Qt.Key_Return, Qt.Key_Enter) and self.support_btn.hasFocus():
+            if not ev.isAutoRepeat():
+                self.support_btn.click()
             ev.accept()
             return
         if k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
@@ -1541,6 +1610,7 @@ class Panel(QWidget):
                 pass
         self._sync_glass_backdrop()
         self._refresh_dpr_assets()
+        self._place_support_entry()
 
     def paintEvent(self, ev):
         p = QPainter(self)

@@ -21,7 +21,7 @@
 
 [下载 Windows 完整版](https://github.com/VampireQW/jianjie/releases/latest) · [访问官网](https://jianjie-4b7.pages.dev/)
 
-当前版本 **R354 · 2026-12-25**。优化微信同窗双栏的鼠标联动，修复副屏联动、双栏首帧和窄表格补色问题。剪贴板历史新增「记录敏感文本」开关。详见 [本次更新](docs/releases/R354.md)、[R350 更新](docs/releases/R350.md)、[R348 更新](docs/releases/R348.md)、[R343 更新](docs/releases/R343.md)、[R342 更新](docs/releases/R342.md)、[R341 更新](docs/releases/R341.md)、[R340 功能更新](docs/releases/R340.md)、[横向长截图](docs/releases/R307.md) 与 [MCP 使用说明](LOCAL_MCP.md)。
+当前版本 **R356 · 2026-12-28**。主面板新增「反馈与支持」，可直接复制问题反馈 QQ 群号、填写反馈表及查看初代共创者。详见 [本次更新](docs/releases/R356.md)、[R354 更新](docs/releases/R354.md)、双栏首帧和窄表格补色问题。剪贴板历史新增「记录敏感文本」开关。详见 [本次更新](docs/releases/R354.md)、[R350 更新](docs/releases/R350.md)、[R348 更新](docs/releases/R348.md)、[R343 更新](docs/releases/R343.md)、[R342 更新](docs/releases/R342.md)、[R341 更新](docs/releases/R341.md)、[R340 功能更新](docs/releases/R340.md)、[横向长截图](docs/releases/R307.md) 与 [MCP 使用说明](LOCAL_MCP.md)。
 
 ![简截主面板：截图、长截图、录屏、搜索和互传等功能入口](docs/screenshots/main-panel.png)
 
@@ -242,7 +242,7 @@ python -m PyInstaller --noconfirm --clean 简截.spec
 
 第三方组件及图标声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-[^memory]: 包体积按 R354 的 41,250,235 字节计算。iPhone 投屏首次另行下载约 114 MB 的媒体组件，后续本地复用。内存参考来自 R253 的一次历史运行快照，主程序与启动器工作集合计约 85.7 MiB，当次私有内存合计约 109.3 MiB。统计范围为这两个进程的工作集和私有内存。实际占用会随系统、图片大小、长截图长度和录制场景变化。
+[^memory]: 包体积按 R356 的 41,257,075 字节计算。iPhone 投屏首次另行下载约 114 MB 的媒体组件，后续本地复用。内存参考来自 R253 的一次历史运行快照，主程序与启动器工作集合计约 85.7 MiB，当次私有内存合计约 109.3 MiB。统计范围为这两个进程的工作集和私有内存。实际占用会随系统、图片大小、长截图长度和录制场景变化。
 
 ## 今日待办轻提醒与 MCP
 
